@@ -1,0 +1,70 @@
+// Mailbox. GET: one entry per friend (last item + unread count). POST: send a catalog item { friendshipId, kind, presetKey, payload? }.
+// Only kind + preset_key (and a validated card payload) are stored; the caption always comes from the catalog.
+import { jerr, jok, readJson } from "@/lib/supabase/server";
+import { studentGuard, loadMySettings, loadSettings, loadFriendships, loadFriendship, isMember, burst, dbErr, otherOf, sgtDayStart } from "@/lib/studentFriendsServer";
+import { verifyCard } from "@/lib/studentFriendsCards";
+import { lookupPreset, captionFor } from "@/lib/studentFriendsCatalog";
+import { capProblem, canMessage, peerView, messageView } from "@/lib/studentFriends";
+
+export const runtime = "nodejs";
+const visibleTo = (id) => `and(recipient_id.eq.${id},hidden_by_recipient_at.is.null),and(sender_id.eq.${id},hidden_by_sender_at.is.null)`;
+
+export async function GET() {
+  const g = await studentGuard(); if (g.err) return g.err;
+  const s = await loadMySettings(g.admin, g.id);
+  if (!s.ok) return dbErr(s.error);
+  if (!s.row || !s.row.enabled) return jok({ enabled: false, threads: [] });
+  const f = await loadFriendships(g.admin, g.id); if (f.error) return dbErr(f.error);
+  const friends = f.rows.filter((r) => r.status === "accepted");
+  const peers = await loadSettings(g.admin, friends.map((r) => otherOf(r, g.id))); if (!peers.ok) return dbErr(peers.error);
+  const live = friends.filter((r) => { const p = peers.map.get(otherOf(r, g.id)); return p && p.enabled; });
+  if (!live.length) return jok({ enabled: true, threads: [] });
+  const ms = await g.admin.from("student_messages").select("*").in("friendship_id", live.map((r) => r.id)).or(visibleTo(g.id)).order("created_at", { ascending: false }).limit(500);
+  if (ms.error) return dbErr(ms.error);
+  const threads = live.map((r) => {
+    const mine = (ms.data || []).filter((m) => m.friendship_id === r.id);
+    const last = mine[0];
+    return {
+      ...peerView(r, g.id, peers.map.get(otherOf(r, g.id))),
+      unread: mine.filter((m) => m.recipient_id === g.id && !m.read_at).length,
+      last: last ? messageView(last, g.id, captionFor(last.kind, last.preset_key, last.payload)) : null,
+    };
+  }).sort((a, b) => String((b.last && b.last.createdAt) || "").localeCompare(String((a.last && a.last.createdAt) || "")));
+  return jok({ enabled: true, threads });
+}
+
+export async function POST(request) {
+  const g = await studentGuard(); if (g.err) return g.err;
+  const b = await burst(g.admin, g.id); if (b) return b;
+  const body = await readJson(request);
+  const kind = String(body.kind || ""), key = String(body.presetKey || "");
+  const preset = lookupPreset(kind, key);
+  if (!preset) return jerr("That item is not available.", 400);
+  const s = await loadMySettings(g.admin, g.id);
+  if (!s.ok) return dbErr(s.error);
+  if (!s.row || !s.row.enabled) return jerr("friends are off", 403);
+  const f = await loadFriendship(g.admin, String(body.friendshipId || ""));
+  if (f.error) return dbErr(f.error);
+  if (!isMember(f.row, g.id)) return jerr("not found", 404);
+  const peerId = otherOf(f.row, g.id);
+  const ps = await loadSettings(g.admin, [peerId]); if (!ps.ok) return dbErr(ps.error);
+  const peer = ps.map.get(peerId);
+  if (!canMessage(f.row) || !peer || !peer.enabled) return jerr("You cannot send to this friend now.", 409);
+  const day = sgtDayStart();
+  const [all, one] = await Promise.all([
+    g.admin.from("student_messages").select("id", { count: "exact", head: true }).eq("sender_id", g.id).gte("created_at", day),
+    g.admin.from("student_messages").select("id", { count: "exact", head: true }).eq("sender_id", g.id).eq("friendship_id", f.row.id).gte("created_at", day),
+  ]);
+  if (all.error || one.error) return dbErr(all.error || one.error);
+  const why = capProblem("message", { msgToday: all.count || 0, msgToFriendToday: one.count || 0 });
+  if (why) return jerr("You have sent enough messages today. Try tomorrow.", 429);
+  let payload = {};
+  if (preset.kind === "card") {
+    const v = await verifyCard(g.admin, g.id, key, body.payload);
+    if (!v.ok) return jerr(v.error, v.status);
+    payload = v.payload;
+  }
+  const ins = await g.admin.from("student_messages").insert({ friendship_id: f.row.id, sender_id: g.id, recipient_id: peerId, kind, preset_key: key, payload }).select("*").single();
+  if (ins.error) return dbErr(ins.error);
+  return jok({ message: messageView(ins.data, g.id, captionFor(kind, key, payload)) });
+}

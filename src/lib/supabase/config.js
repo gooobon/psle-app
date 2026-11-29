@@ -66,3 +66,7 @@ export const PARENT_DETAIL = process.env.NEXT_PUBLIC_PARENT_DETAIL_ENABLED === "
 // Chinese mock exams (issue #146, follow-up to #134). Default OFF; also requires SERVER_AUTH + MOCK_EXAMS_ENABLED.
 // Only papers with per-question marks in src/data/papers/zh_marks.json are offered. With the flag off no Chinese paper is listed anywhere.
 export const CHINESE_MOCK_ENABLED = process.env.NEXT_PUBLIC_CHINESE_MOCK_ENABLED === "true";
+
+// Student Friends + mailbox (issue #155, phase 1 backend). Default OFF; also requires SERVER_AUTH.
+// Needs supabase/migrations/20261212000000_student_friends_and_inbox.sql applied by hand; routes return 503 until then.
+export const STUDENT_FRIENDS = process.env.NEXT_PUBLIC_STUDENT_FRIENDS_ENABLED === "true";
