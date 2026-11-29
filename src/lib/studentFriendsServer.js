@@ -138,3 +138,29 @@ export async function setStatus(admin, row, status, patch) {
   if (!data) return { conflict: true }; // someone else changed it first
   return { row: data };
 }
+
+// Read-only parent guard (issue #157). Unlike parentGuard, a child that is missing, malformed or not linked
+// to this parent all return the same 404, so a parent cannot probe which child ids exist.
+export async function parentReadGuard(childId) {
+  if (!friendsOn()) return { err: jerr("friends disabled", 404) };
+  const me = await currentUser();
+  if (!me || me.profile.role !== "parent") return { err: jerr("parent login required", 401) };
+  const notFound = { err: jerr("not found", 404) };
+  if (!UUID.test(childId || "")) return notFound;
+  const admin = adminClient();
+  const { data, error } = await admin.from("parent_child").select("child_id").eq("parent_id", me.profile.id).eq("child_id", childId).maybeSingle();
+  if (error) return { err: jerr("could not complete", 500) };
+  if (!data) return notFound;
+  return { me, admin, parentId: me.profile.id, childId };
+}
+// Keyset page filter on (created_at desc, id desc). The cursor is a row id; its created_at is read server-side
+// from rows that already pass `scope`, so a forged cursor cannot reach another child's data.
+export async function cursorFilter(admin, table, scope, cursor) {
+  if (!cursor) return { ok: true, filter: "" };
+  if (!UUID.test(cursor)) return { ok: false };
+  const { data, error } = await scope(admin.from(table).select("id,created_at").eq("id", cursor)).maybeSingle();
+  if (error) return { ok: false, error };
+  if (!data) return { ok: false };
+  const t = `"${data.created_at}"`;
+  return { ok: true, filter: `or(created_at.lt.${t},and(created_at.eq.${t},id.lt.${data.id}))` };
+}

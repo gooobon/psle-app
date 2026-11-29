@@ -145,6 +145,65 @@ t("message view mine flag", mv.mine === false && F.messageView({ sender_id: A, k
 t("message view has no sender id", !("sender_id" in mv) && !JSON.stringify(mv).includes(A) && !("body" in mv));
 t("parent view flags approval", F.parentView({ ...row, status: "pending_parent", expires_at: "2026-12-10T00:00:00Z" }, B, peerSettings, now).needsApproval === true);
 
+// ---- Parent read-only API (issue #157) ----
+{
+  const CH = "c-child", PEER = "p-peer";
+  const msg = (i, sender, over = {}) => ({ id: "m" + i, friendship_id: "f1", sender_id: sender, recipient_id: sender === CH ? PEER : CH, kind: "sticker", preset_key: "sticker_star", payload: {}, read_at: null, created_at: `2026-11-29T00:00:${String(10 + i).padStart(2, "0")}Z`,
+    username: "leak", display_name: "leak", school: "leak", grade: "P3", email: "leak", ...over });
+  const mA = F.parentMessageView(msg(1, PEER), CH, "Blue Cat", C.labelFor("sticker", "sticker_star"), C.captionFor("sticker", "sticker_star"));
+  const mB = F.parentMessageView(msg(2, CH, { read_at: "2026-11-29T01:00:00Z" }), CH, "Blue Cat", "x", "y");
+  eq("parent msg received", mA.direction, "received");
+  eq("parent msg sent", mB.direction, "sent");
+  t("parent msg keeps catalog id + label + caption", mA.presetKey === "sticker_star" && mA.kind === "sticker" && !!mA.label && !!mA.caption);
+  t("parent msg read state", mA.read === false && mB.read === true && mB.readAt === "2026-11-29T01:00:00Z");
+  const mtext = JSON.stringify([mA, mB]);
+  t("parent msg: friendName only, no peer PII or ids", mA.friendName === "Blue Cat" && !/leak|P3/.test(mtext) && !mtext.includes(PEER) && !mtext.includes(CH) && !("sender_id" in mA) && !("recipient_id" in mA));
+  t("parent msg: no forbidden keys", F.FORBIDDEN_PEER_KEYS.every((k) => !(k in mA)));
+  eq("parent msg friendName fallback", F.parentMessageView(msg(3, PEER), CH, "", "", "").friendName, "Friend");
+  const fr = { id: "f1", user_low: CH, user_high: PEER, requester_id: CH, addressee_id: PEER, status: "accepted", accepted_at: "2026-11-20T00:00:00Z", created_at: "2026-11-19T00:00:00Z", expires_at: null, blocked_by: null, username: "leak", school: "leak", grade: "P3" };
+  const fv = F.parentFriendView(fr, CH, { friend_name: "Blue Cat", username: "leak", school: "leak" }, now);
+  eq("parent friend since = accepted_at", fv.since, "2026-11-20T00:00:00Z");
+  t("parent friend: name + status only, no PII or peer id", fv.friendName === "Blue Cat" && fv.status === "accepted" && !/leak|P3/.test(JSON.stringify(fv)) && !JSON.stringify(fv).includes(PEER));
+  eq("parent friend pending needs approval only when child is addressee", [
+    F.parentFriendView({ ...fr, status: "pending_parent", accepted_at: null, expires_at: "2026-12-10T00:00:00Z", requester_id: PEER, addressee_id: CH }, CH, null, now).needsApproval,
+    F.parentFriendView({ ...fr, status: "pending_parent", accepted_at: null, expires_at: "2026-12-10T00:00:00Z" }, CH, null, now).needsApproval,
+  ], [true, false]);
+  // Pagination limits
+  eq("limit default", F.clampLimit(undefined), 20);
+  eq("limit junk -> default", F.clampLimit("abc"), 20);
+  eq("limit zero/negative -> default", [F.clampLimit("0"), F.clampLimit("-5")], [20, 20]);
+  eq("limit capped at max", F.clampLimit("9999"), 50);
+  eq("limit honoured", F.clampLimit("7"), 7);
+  // Keyset pagination simulation (newest first, id tiebreak) using the same ordering the routes request
+  const all = Array.from({ length: 7 }, (_, i) => msg(i, i % 2 ? CH : PEER, { created_at: i < 3 ? "2026-11-29T00:00:00Z" : `2026-11-29T00:00:0${i}Z` }));
+  const sorted = [...all].sort((a, b) => (b.created_at === a.created_at ? (b.id < a.id ? -1 : 1) : (b.created_at < a.created_at ? -1 : 1)));
+  const pageAfter = (cursorId, n) => { const c = sorted.find((x) => x.id === cursorId); const rest = c ? sorted.filter((x) => x.created_at < c.created_at || (x.created_at === c.created_at && x.id < c.id)) : sorted; const rows = rest.slice(0, n + 1); return { items: rows.slice(0, n), next: rows.length > n ? rows[n - 1].id : null }; };
+  const seen = []; let cur = null, pages = 0;
+  do { const p = pageAfter(cur, 3); seen.push(...p.items.map((x) => x.id)); cur = p.next; pages++; } while (cur && pages < 10);
+  eq("pagination: 3 pages, every row exactly once, newest first", [pages, seen, new Set(seen).size], [3, sorted.map((x) => x.id), 7]);
+
+  // Static checks on the route sources: read only, same guard, flag-off, generic not-found
+  const rd = (f) => fs.readFileSync(path.join(root, f), "utf8");
+  const routes = ["src/app/api/parent/friends/child-mailbox/route.js", "src/app/api/parent/friends/child-friends/route.js"];
+  const srv = rd("src/lib/studentFriendsServer.js");
+  const guard = srv.slice(srv.indexOf("export async function parentReadGuard"), srv.indexOf("export async function cursorFilter"));
+  for (const f of routes) {
+    const src = rd(f);
+    t(`${f}: GET only`, /export async function GET/.test(src) && !/export async function (POST|PUT|PATCH|DELETE)/.test(src));
+    t(`${f}: read only (no write calls)`, !/\.(insert|update|upsert|delete|rpc)\(/.test(src) && !/read_at\s*:/.test(src) && !/hidden_by/.test(src));
+    t(`${f}: uses parentReadGuard`, /parentReadGuard\(/.test(src));
+    t(`${f}: no peer PII columns selected`, !/(username|first_name|last_name|display_name|email|school|grade|phone)/.test(src.replace(/\/\/.*$/gm, "")));
+    t(`${f}: reports enabled flag in summary`, /enabled/.test(src));
+    t(`${f}: sets no counters / no unread math`, !/unread/.test(src));
+  }
+  t("cursorFilter is read only", !/\.(insert|update|upsert|delete|rpc)\(/.test(srv.slice(srv.indexOf("export async function cursorFilter"))));
+  t("parentReadGuard: flag off -> friends disabled", /if \(!friendsOn\(\)\) return \{ err: jerr\("friends disabled", 404\) \}/.test(guard));
+  t("parentReadGuard: parent session + link checked on every call", /role !== "parent"/.test(guard) && /from\("parent_child"\)/.test(guard) && /eq\("parent_id", me\.profile\.id\)/.test(guard) && /eq\("child_id", childId\)/.test(guard));
+  t("parentReadGuard: bad id, missing child and other family share one 404", !/403/.test(guard) && !/400/.test(guard) && (guard.match(/jerr\("not found", 404\)/g) || []).length === 1 && /return notFound/.test(guard));
+  t("missing SQL -> 503 via dbErr", /not set up yet", 503/.test(srv));
+  t("approval rule untouched: approve is addressee-parent only", !st(req("pending_parent"), "approve", pA).ok && st(req("pending_parent"), "approve", pB).ok);
+}
+
 // ---- Flag default OFF ----
 delete process.env.NEXT_PUBLIC_STUDENT_FRIENDS_ENABLED;
 {
@@ -169,7 +228,7 @@ delete process.env.NEXT_PUBLIC_STUDENT_FRIENDS_ENABLED;
 }
 
 // ---- No emoji / Korean in the new files ----
-for (const f of ["src/lib/studentFriends.js", "src/lib/studentFriendsCatalog.js", "src/lib/studentFriendsServer.js", "src/lib/studentFriendsCards.js", "tools/student_friends_selftest.mjs", "supabase/migrations/20261212000000_student_friends_and_inbox.sql"]) {
+for (const f of ["src/lib/studentFriends.js", "src/lib/studentFriendsCatalog.js", "src/lib/studentFriendsServer.js", "src/lib/studentFriendsCards.js", "src/app/api/parent/friends/child-mailbox/route.js", "src/app/api/parent/friends/child-friends/route.js", "tools/student_friends_selftest.mjs", "supabase/migrations/20261212000000_student_friends_and_inbox.sql"]) {
   const s = fs.readFileSync(path.join(root, f), "utf8");
   t(`${f}: no emoji / Korean`, !new RegExp("\\p{Extended_Pictographic}|\\uFE0F|[\\u1100-\\u11FF\\u3130-\\u318F\\uAC00-\\uD7AF]", "u").test(s));
 }
