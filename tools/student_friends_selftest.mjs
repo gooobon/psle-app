@@ -196,6 +196,10 @@ t("parent view flags approval", F.parentView({ ...row, status: "pending_parent",
     t(`${f}: reports enabled flag in summary`, /enabled/.test(src));
     t(`${f}: sets no counters / no unread math`, !/unread/.test(src));
   }
+  const box = rd("src/app/api/parent/friends/child-mailbox/route.js");
+  t("parent mailbox returns catalog notices", /notices/.test(box) && /from\("student_notices"\)/.test(box) && /noticeView/.test(box));
+  t("parent notices: catalog columns only, no admin note or report id", /select\("id,notice_key,created_at,read_at"\)/.test(box) && !/student_moderation_audit/.test(box) && !/\bnote\b/.test(box.replace(/\/\/.*$/gm, "")));
+  t("parent notices: read only (no mark-read)", !/read_at\s*:/.test(box) && !/\.update\(|\.insert\(|\.upsert\(|\.delete\(/.test(box));
   t("cursorFilter is read only", !/\.(insert|update|upsert|delete|rpc)\(/.test(srv.slice(srv.indexOf("export async function cursorFilter"))));
   t("parentReadGuard: flag off -> friends disabled", /if \(!friendsOn\(\)\) return \{ err: jerr\("friends disabled", 404\) \}/.test(guard));
   t("parentReadGuard: parent session + link checked on every call", /role !== "parent"/.test(guard) && /from\("parent_child"\)/.test(guard) && /eq\("parent_id", me\.profile\.id\)/.test(guard) && /eq\("child_id", childId\)/.test(guard));
@@ -295,6 +299,8 @@ const count = (db) => Object.fromEntries(Object.entries(db.T).map(([k, v]) => [k
   eq("warn notice is a catalog key, no free text", db.T.student_notices.map((x) => [x.child_id, x.notice_key, x.report_id, Object.keys(x).sort().join(",")]), [[B, "friends_warning", "r3", "child_id,created_at,id,notice_key,report_id"]]);
   t("notice text comes from the catalog and is plain ASCII", /^[\x20-\x7E]+$/.test(M.noticeText("friends_warning")) && M.noticeText("friends_warning").length > 20 && M.noticeText("x") === "");
   t("admin note is not in the notice", !JSON.stringify(db.T.student_notices).includes("first warning") && JSON.stringify(db.T.student_moderation_audit).includes("first warning"));
+  const parentNotice = M.noticeView({ id: "n1", notice_key: "friends_warning", created_at: "2026-12-01T01:00:00Z", read_at: null, report_id: "r3", note: "first warning", email: "leak" });
+  t("parent-visible notice is catalog only (no admin note, report id, or contact)", parentNotice.text === M.noticeText("friends_warning") && parentNotice.key === "friends_warning" && parentNotice.read === false && !("note" in parentNotice) && !("report_id" in parentNotice) && !("email" in parentNotice) && !/first warning|leak/.test(JSON.stringify(parentNotice)));
   t("warn does not suspend", db.T.student_moderation.length === 0);
   eq("notice view has no ids of reports", Object.keys(M.noticeView({ id: "n", notice_key: "friends_warning", created_at: "x", read_at: null, report_id: "r3" })).sort(), ["createdAt", "id", "key", "read", "text"]);
 }

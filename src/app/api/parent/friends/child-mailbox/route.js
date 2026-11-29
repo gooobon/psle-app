@@ -1,10 +1,12 @@
-// Parent READ-ONLY view of one linked child's mailbox (sent + received), newest first (issue #157).
+// Parent READ-ONLY view of one linked child's mailbox (sent + received), newest first (issue #157),
+// plus catalog-only notices such as a friends warning (issue #158 follow-up). No admin notes.
 // GET ?child=<uuid>&limit=<1..50>&cursor=<message id>. Never writes: no read marks, no counters, no hide/delete.
 // Shows catalog ids plus catalog label/caption and the friend's redacted friendName only.
 import { jok, jerr } from "@/lib/supabase/server";
 import { parentReadGuard, loadSettings, loadMySettings, cursorFilter, dbErr, otherOf } from "@/lib/studentFriendsServer";
 import { clampLimit, parentMessageView, friendNameOf } from "@/lib/studentFriends";
 import { captionFor, labelFor } from "@/lib/studentFriendsCatalog";
+import { noticeView } from "@/lib/friendsModeration";
 
 export const runtime = "nodejs";
 
@@ -33,5 +35,8 @@ export async function GET(request) {
     (fr.data || []).forEach((r) => names.set(r.id, friendNameOf(peers.map.get(otherOf(r, id)))));
   }
   const messages = page.map((m) => parentMessageView(m, id, names.get(m.friendship_id), labelFor(m.kind, m.preset_key), captionFor(m.kind, m.preset_key, m.payload)));
-  return jok({ enabled, messages, nextCursor: rows.length > limit ? page[page.length - 1].id : null });
+  // Catalog notices for this child only. Fail-soft if the moderation SQL is not applied yet. Read-only: do not set read_at.
+  const nr = await g.admin.from("student_notices").select("id,notice_key,created_at,read_at").eq("child_id", id).order("created_at", { ascending: false }).limit(20);
+  const notices = nr.error ? [] : (nr.data || []).map(noticeView).filter((n) => n.text);
+  return jok({ enabled, messages, notices, nextCursor: rows.length > limit ? page[page.length - 1].id : null });
 }
