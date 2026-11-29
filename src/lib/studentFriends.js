@@ -136,3 +136,26 @@ export function cleanCardPayload(payload, subjects) {
   const s = payload && typeof payload.subject === "string" ? payload.subject : "";
   return s && subjects.includes(s) ? { subject: s } : {};
 }
+
+// ---- Parent read-only listing helpers (issue #157). Pure; no I/O. ----
+export const PARENT_PAGE = Object.freeze({ def: 20, max: 50 });
+export function clampLimit(raw, def = PARENT_PAGE.def, max = PARENT_PAGE.max) {
+  const n = Number.parseInt(String(raw ?? ""), 10);
+  if (!Number.isFinite(n) || n < 1) return def;
+  return Math.min(n, max);
+}
+// One message as the linked parent sees it. Friend name only; no peer ids, no free text. label/caption come from the catalog.
+export function parentMessageView(m, child, friendName, label, caption) {
+  return {
+    id: m.id, friendshipId: m.friendship_id, friendName: friendName || "Friend",
+    direction: m.sender_id === child ? "sent" : "received",
+    kind: m.kind, presetKey: m.preset_key, label: label || "", caption: caption || "",
+    payload: m.payload && typeof m.payload === "object" ? m.payload : {},
+    createdAt: m.created_at, read: !!m.read_at, readAt: m.read_at || null,
+  };
+}
+// One friendship as the linked parent sees it: friend name, status, since-date. No peer ids.
+export function parentFriendView(row, child, peerSettings, now = new Date()) {
+  const v = parentView(row, child, peerSettings, now);
+  return { id: v.id, friendName: v.friendName, status: v.status, direction: v.direction, since: row.accepted_at || row.created_at, createdAt: row.created_at, expiresAt: v.expiresAt, needsApproval: v.needsApproval };
+}
