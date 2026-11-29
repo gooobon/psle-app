@@ -3,6 +3,7 @@
 import { adminClient, currentUser, serverAuthEnabled, jerr } from "@/lib/supabase/server";
 import { STUDENT_FRIENDS } from "@/lib/supabase/config";
 import { sgtDate } from "@/lib/activity";
+import { loadModeration, friendsBlocked, SUSPENDED_MSG } from "@/lib/friendsModeration";
 import { CAPS, ALPHABET, newFriendCode, isExpired, pairOrder, otherOf, PENDING } from "@/lib/studentFriends";
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -13,7 +14,7 @@ export const sgtDayStart = (ymd = sgtDate()) => new Date(`${ymd}T00:00:00+08:00`
 export function missingTable(e) {
   if (!e) return false;
   const m = `${e.code || ""} ${e.message || ""}`;
-  return /42P01|PGRST205|PGRST202|42883|does not exist|schema cache/i.test(m);
+  return /42P01|PGRST205|PGRST202|42883|42703|PGRST204|does not exist|schema cache/i.test(m);
 }
 // Map a Supabase error to a route response.
 export const dbErr = (e) => (missingTable(e) ? jerr("friends are not set up yet", 503) : jerr("could not complete", 500));
@@ -22,7 +23,12 @@ export async function studentGuard() {
   if (!friendsOn()) return { err: jerr("friends disabled", 404) };
   const me = await currentUser();
   if (!me || me.profile.role !== "student") return { err: jerr("student login required", 401) };
-  return { me, id: me.profile.id, admin: adminClient() };
+  const admin = adminClient();
+  // Suspension (friends-only or whole account) is enforced here for every student friends route. One generic message.
+  const m = await loadModeration(admin, [me.profile.id]);
+  if (!m.ok && !missingTable(m.error)) return { err: jerr("could not complete", 500) }; // table missing = SQL not applied = nobody suspended
+  if (m.ok && friendsBlocked(m.map.get(me.profile.id))) return { err: jerr(SUSPENDED_MSG, 403) };
+  return { me, id: me.profile.id, admin };
 }
 export async function parentGuard(childId) {
   if (!friendsOn()) return { err: jerr("friends disabled", 404) };

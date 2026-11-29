@@ -3,6 +3,7 @@
 // counted ATOMICALLY BEFORE the sign-in, so parallel requests cannot bypass it; any lockout store error fails closed (503).
 // Reset on success. Flag off => 404.
 import { sessionClient, adminClient, jerr, jok, readJson, publicProfile } from "@/lib/supabase/server";
+import { suspendedCheck } from "@/lib/friendsModerationServer";
 import { kidEmail, normUsername } from "@/lib/supabase/config";
 import { clewquestRoutesOn, notFound } from "@/lib/clewquest/guard";
 import { normalizeSequence } from "@/lib/clewquest/pictures";
@@ -30,5 +31,7 @@ export async function POST(request) {
     signOut: () => sb.auth.signOut(),
   });
   if (r.status !== 200) return jerr(r.error, r.status); // never says which picture was wrong
+  const susp = await suspendedCheck(admin, r.profile.id);
+  if (susp) { await sb.auth.signOut(); return jerr(susp.msg, susp.status); } // soft block only: no data is touched
   return jok({ profile: publicProfile(r.profile, true) });
 }

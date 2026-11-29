@@ -39,6 +39,11 @@ export async function currentUser() {
   if (!data?.user) return null;
   const { data: profile } = await adminClient().from("profiles").select("*").eq("id", data.user.id).maybeSingle();
   if (!profile) return null;
+  // Soft account suspension (friends moderation): a suspended student is treated as signed out. Nothing is deleted. Errors / missing table = not suspended.
+  if (profile.role === "student") {
+    const { data: m } = await adminClient().from("student_moderation").select("account_suspended_at").eq("child_id", profile.id).maybeSingle();
+    if (m && m.account_suspended_at) return null;
+  }
   return { user: data.user, profile };
 }
 
