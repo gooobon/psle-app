@@ -1,6 +1,7 @@
-// Report a friend or one of their messages (rude / stranger / other). Max 10 per SGT day. Reviewed by the owner by hand.
+// Report a friend or one of their messages (rude / stranger / other). Max 10 per SGT day. Freezes the thread; the admin decides (issue #158).
 import { jerr, jok, readJson } from "@/lib/supabase/server";
 import { studentGuard, loadFriendship, isMember, burst, dbErr, otherOf, sgtDayStart, UUID } from "@/lib/studentFriendsServer";
+import { freezeFriendship } from "@/lib/friendsModeration";
 import { capProblem, REPORT_REASONS } from "@/lib/studentFriends";
 
 export const runtime = "nodejs";
@@ -27,5 +28,6 @@ export async function POST(request) {
   if (capProblem("report", { reportsToday: n.count || 0 })) return jerr("You have sent enough reports today.", 429);
   const ins = await g.admin.from("student_social_reports").insert({ reporter_id: g.id, subject_child_id: otherOf(f.row, g.id), friendship_id: f.row.id, message_id: messageId, reason });
   if (ins.error) return dbErr(ins.error);
+  await freezeFriendship(g.admin, f.row.id); // no new messages either way until the admin decides (best effort; the report is already stored)
   return jok({});
 }

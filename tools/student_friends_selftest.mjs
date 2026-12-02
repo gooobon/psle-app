@@ -196,6 +196,10 @@ t("parent view flags approval", F.parentView({ ...row, status: "pending_parent",
     t(`${f}: reports enabled flag in summary`, /enabled/.test(src));
     t(`${f}: sets no counters / no unread math`, !/unread/.test(src));
   }
+  const box = rd("src/app/api/parent/friends/child-mailbox/route.js");
+  t("parent mailbox returns catalog notices", /notices/.test(box) && /from\("student_notices"\)/.test(box) && /noticeView/.test(box));
+  t("parent notices: catalog columns only, no admin note or report id", /select\("id,notice_key,created_at,read_at"\)/.test(box) && !/student_moderation_audit/.test(box) && !/\bnote\b/.test(box.replace(/\/\/.*$/gm, "")));
+  t("parent notices: read only (no mark-read)", !/read_at\s*:/.test(box) && !/\.update\(|\.insert\(|\.upsert\(|\.delete\(/.test(box));
   t("cursorFilter is read only", !/\.(insert|update|upsert|delete|rpc)\(/.test(srv.slice(srv.indexOf("export async function cursorFilter"))));
   t("parentReadGuard: flag off -> friends disabled", /if \(!friendsOn\(\)\) return \{ err: jerr\("friends disabled", 404\) \}/.test(guard));
   t("parentReadGuard: parent session + link checked on every call", /role !== "parent"/.test(guard) && /from\("parent_child"\)/.test(guard) && /eq\("parent_id", me\.profile\.id\)/.test(guard) && /eq\("child_id", childId\)/.test(guard));
@@ -227,8 +231,143 @@ delete process.env.NEXT_PUBLIC_STUDENT_FRIENDS_ENABLED;
   t("sql: defaults off / approve on", /enabled boolean not null default false/.test(code) && /parent_must_approve boolean not null default true/.test(code));
 }
 
+// ---- Moderation (issue #158): engine run against an in-memory fake client. No network, no Supabase. ----
+const M = await import("../src/lib/friendsModeration.js");
+function fakeDb(seed) {
+  const T = JSON.parse(JSON.stringify(seed)); let n = 0; const log = [];
+  const from = (name) => {
+    const rows = (T[name] = T[name] || []);
+    const q = { op: "select", filt: [], patch: null, ins: null, one: false, lim: null, sel: false };
+    const run = () => {
+      const hit = (r) => q.filt.every(([k, c, v]) => (c === "eq" ? r[k] === v : c === "is" ? (v === null ? r[k] == null : false) : c === "neq" ? r[k] !== v : c === "in" ? v.includes(r[k]) : true));
+      let data = null;
+      if (q.op === "insert") { const made = q.ins.map((x) => ({ id: "gen" + ++n, ...x })); made.forEach((x) => rows.push(x)); log.push(["insert", name]); data = made; }
+      else if (q.op === "upsert") { const k = q.ins.child_id; const i = rows.findIndex((r) => r.child_id === k); if (i >= 0) rows[i] = { ...rows[i], ...q.ins }; else rows.push({ ...q.ins }); log.push(["upsert", name]); data = [q.ins]; }
+      else if (q.op === "update") { data = rows.filter(hit); data.forEach((r) => Object.assign(r, q.patch)); log.push(["update", name]); }
+      else { data = rows.filter(hit); if (q.lim != null) data = data.slice(0, q.lim); }
+      data = data.map((r) => ({ ...r }));
+      if (q.one) return { data: data[0] || null, error: null };
+      return { data: q.op === "select" || q.sel ? data : null, error: null };
+    };
+    const api = {
+      select() { if (q.op !== "select") q.sel = true; return api; },
+      insert(x) { q.op = "insert"; q.ins = Array.isArray(x) ? x : [x]; return api; },
+      upsert(x) { q.op = "upsert"; q.ins = x; return api; },
+      update(x) { q.op = "update"; q.patch = x; return api; },
+      eq(k, v) { q.filt.push([k, "eq", v]); return api; }, neq(k, v) { q.filt.push([k, "neq", v]); return api; },
+      is(k, v) { q.filt.push([k, "is", v]); return api; }, in(k, v) { q.filt.push([k, "in", v]); return api; },
+      order() { return api; }, limit(x) { q.lim = x; return api; },
+      maybeSingle() { q.one = true; return Promise.resolve(run()); }, single() { q.one = true; return Promise.resolve(run()); },
+      then(res, rej) { return Promise.resolve(run()).then(res, rej); },
+      delete() { throw new Error("DELETE must never be called"); },
+    };
+    return api;
+  };
+  return { T, log, from };
+}
+const NOW = new Date("2026-12-01T01:00:00Z");
+const seedMod = () => ({
+  student_friendships: [{ id: "fr1", user_low: A, user_high: B, status: "accepted", frozen_at: "2026-12-01T00:00:00Z" }, { id: "fr2", user_low: B, user_high: "c-student", status: "accepted", frozen_at: null }],
+  student_social_reports: [
+    { id: "r1", reporter_id: A, subject_child_id: B, friendship_id: "fr1", reason: "rude", status: "open" },
+    { id: "r2", reporter_id: A, subject_child_id: B, friendship_id: "fr1", reason: "other", status: "open" },
+    { id: "r3", reporter_id: "c-student", subject_child_id: B, friendship_id: "fr2", reason: "other", status: "open" },
+  ],
+  student_moderation: [], student_moderation_audit: [], student_notices: [],
+});
+const count = (db) => Object.fromEntries(Object.entries(db.T).map(([k, v]) => [k, v.length]));
+{
+  // dismiss: closes the report, thread stays frozen while r2 is still open, then unfreezes with the last open report
+  const db = fakeDb(seedMod()); const before = count(db);
+  let r = await M.applyReportAction(db, { reportId: "r1", action: "dismiss", note: "looks fine" }, NOW);
+  t("dismiss ok", r.ok && db.T.student_social_reports[0].status === "closed" && db.T.student_social_reports[0].resolution === "dismissed", r);
+  t("dismiss keeps thread frozen while another report is open", !!db.T.student_friendships[0].frozen_at);
+  r = await M.applyReportAction(db, { reportId: "r2", action: "dismiss", note: "" }, NOW);
+  t("dismiss of last open report unfreezes the thread", r.ok && db.T.student_friendships[0].frozen_at === null);
+  t("dismiss changes no suspension and sends no notice", db.T.student_moderation.length === 0 && db.T.student_notices.length === 0);
+  eq("dismiss audit rows", db.T.student_moderation_audit.map((a) => [a.report_id, a.child_id, a.action, a.note]), [["r1", B, "dismiss", "looks fine"], ["r2", B, "dismiss", ""]]);
+  t("audit row has timestamp", db.T.student_moderation_audit.every((a) => a.created_at === NOW.toISOString()));
+  eq("no row deleted (counts only grow)", Object.keys(before).every((k) => count(db)[k] >= before[k]), true);
+  r = await M.applyReportAction(db, { reportId: "r1", action: "warn", note: "" }, NOW);
+  t("a decided report cannot be decided twice", !r.ok && r.status === 409);
+}
+{
+  // warn: catalog notice for the reported student, report reviewed, thread released
+  const db = fakeDb(seedMod());
+  const r = await M.applyReportAction(db, { reportId: "r3", action: "warn", note: "first warning" }, NOW);
+  t("warn ok + reviewed", r.ok && db.T.student_social_reports[2].status === "reviewed" && db.T.student_social_reports[2].resolution === "warned", r);
+  eq("warn notice is a catalog key, no free text", db.T.student_notices.map((x) => [x.child_id, x.notice_key, x.report_id, Object.keys(x).sort().join(",")]), [[B, "friends_warning", "r3", "child_id,created_at,id,notice_key,report_id"]]);
+  t("notice text comes from the catalog and is plain ASCII", /^[\x20-\x7E]+$/.test(M.noticeText("friends_warning")) && M.noticeText("friends_warning").length > 20 && M.noticeText("x") === "");
+  t("admin note is not in the notice", !JSON.stringify(db.T.student_notices).includes("first warning") && JSON.stringify(db.T.student_moderation_audit).includes("first warning"));
+  const parentNotice = M.noticeView({ id: "n1", notice_key: "friends_warning", created_at: "2026-12-01T01:00:00Z", read_at: null, report_id: "r3", note: "first warning", email: "leak" });
+  t("parent-visible notice is catalog only (no admin note, report id, or contact)", parentNotice.text === M.noticeText("friends_warning") && parentNotice.key === "friends_warning" && parentNotice.read === false && !("note" in parentNotice) && !("report_id" in parentNotice) && !("email" in parentNotice) && !/first warning|leak/.test(JSON.stringify(parentNotice)));
+  t("warn does not suspend", db.T.student_moderation.length === 0);
+  eq("notice view has no ids of reports", Object.keys(M.noticeView({ id: "n", notice_key: "friends_warning", created_at: "x", read_at: null, report_id: "r3" })).sort(), ["createdAt", "id", "key", "read", "text"]);
+}
+{
+  // friends suspension: friends blocked, account not blocked; thread stays frozen; reinstate lifts and unfreezes
+  const db = fakeDb(seedMod());
+  let r = await M.applyReportAction(db, { reportId: "r1", action: "suspend_friends", note: "rude twice" }, NOW);
+  const mod = db.T.student_moderation[0];
+  t("suspend_friends sets only the friends flag", r.ok && !!mod.friends_suspended_at && !mod.account_suspended_at && mod.child_id === B, mod);
+  t("friends-only suspension blocks friends, not sign-in", M.friendsBlocked(mod) && !M.accountBlocked(mod));
+  t("thread stays frozen after suspension", !!db.T.student_friendships[0].frozen_at);
+  r = await M.applyReportAction(db, { reportId: "r2", action: "suspend_account", note: "severe" }, NOW);
+  const mod2 = db.T.student_moderation[0];
+  t("suspend_account sets both flags on the same row", r.ok && !!mod2.friends_suspended_at && !!mod2.account_suspended_at && db.T.student_moderation.length === 1);
+  t("account suspension blocks sign-in and friends", M.accountBlocked(mod2) && M.friendsBlocked(mod2));
+  t("not suspended = not blocked", !M.accountBlocked(null) && !M.friendsBlocked(null) && !M.friendsBlocked({ friends_suspended_at: null, account_suspended_at: null }));
+  r = await M.reinstateStudent(db, { childId: B, note: "appeal ok" }, NOW);
+  const mod3 = db.T.student_moderation[0];
+  t("reinstate clears both flags, row kept", r.ok && mod3 && mod3.friends_suspended_at === null && mod3.account_suspended_at === null);
+  t("reinstate releases thread frozen only by decided reports", db.T.student_friendships[0].frozen_at === null);
+  t("reinstate leaves an unrelated thread with an open report alone", db.T.student_friendships[1].frozen_at === null && db.T.student_social_reports[2].status === "open");
+  eq("audit has every decision in order", db.T.student_moderation_audit.map((a) => a.action), ["suspend_friends", "suspend_account", "reinstate"]);
+  t("reinstate of a non-suspended student is refused", !(await M.reinstateStudent(db, { childId: B }, NOW)).ok);
+  t("reinstate writes no student deletion", !db.log.some((l) => l[0] === "delete"));
+}
+{
+  const db = fakeDb(seedMod());
+  t("bad action refused", (await M.applyReportAction(db, { reportId: "r1", action: "delete_account" }, NOW)).status === 400);
+  t("unknown report is 404", (await M.applyReportAction(db, { reportId: "nope", action: "dismiss" }, NOW)).status === 404);
+  t("nothing written on refusal", db.T.student_moderation_audit.length === 0 && db.log.length === 0);
+  t("note is trimmed and capped", await (async () => { await M.applyReportAction(db, { reportId: "r1", action: "dismiss", note: "  " + "x".repeat(900) + "\n" }, NOW); return db.T.student_moderation_audit[0].note.length === M.NOTE_MAX; })());
+  const q = M.queueItem(db.T.student_social_reports[0], { reporterName: "Blue Cat", reportedName: "Red Fox", mod: null, messages: [], audits: [] });
+  t("queue item has names and internal ids only", q.reporter.friendName === "Blue Cat" && q.reported.id === B && !/email|phone|school|display_name|first_name|last_name|username/i.test(JSON.stringify(q)));
+  t("freeze helper sets frozen_at", (await M.freezeFriendship(db, "fr2", NOW)).ok && db.T.student_friendships[1].frozen_at === NOW.toISOString());
+}
+
+// ---- Moderation wiring (static): every friends route is behind the guard, sign-in checks suspension, admin routes check the admin cookie ----
+{
+  const rd = (f) => fs.readFileSync(path.join(root, f), "utf8");
+  const guard = rd("src/lib/studentFriendsServer.js");
+  t("studentGuard checks friends suspension", /friendsBlocked\(m\.map\.get\(me\.profile\.id\)\)/.test(guard) && /SUSPENDED_MSG/.test(guard));
+  const studentRoutes = ["friends/route.js", "friends/act/route.js", "friends/code/route.js", "friends/name/route.js", "friends/report/route.js", "friends/requests/route.js", "friends/requests/act/route.js", "friends/summary/route.js", "inbox/route.js", "inbox/hide/route.js", "inbox/thread/route.js"];
+  t("every student friends route uses studentGuard", studentRoutes.every((r) => /studentGuard\(\)/.test(rd("src/app/api/student/" + r))), studentRoutes.filter((r) => !/studentGuard\(\)/.test(rd("src/app/api/student/" + r))));
+  t("password sign-in checks suspension", /suspendedCheck/.test(rd("src/app/api/auth/student/login/route.js")));
+  t("picture sign-in checks suspension", /suspendedCheck/.test(rd("src/app/api/auth/student/picture-login/route.js")));
+  t("session restore treats a suspended student as signed out", /account_suspended_at/.test(rd("src/lib/supabase/server.js")));
+  t("sign-in suspension uses one generic message, no data calls", /SUSPENDED_MSG/.test(rd("src/lib/friendsModeration.js")) && !/localStorage|\.delete\(|from\("profiles"\)\.(update|delete)/.test(rd("src/lib/friendsModerationServer.js") + rd("src/lib/friendsModeration.js")));
+  t("inbox send blocks frozen thread and suspended peer", /f\.row\.frozen_at/.test(rd("src/app/api/student/inbox/route.js")) && /friendsBlocked\(pm\.map\.get\(peerId\)\)/.test(rd("src/app/api/student/inbox/route.js")));
+  t("friend request to a suspended student gets the generic miss", /friendsBlocked\(tm\.map\.get\(target\)\)\) return miss\(\)/.test(rd("src/app/api/student/friends/requests/route.js")));
+  t("report route freezes the thread", /freezeFriendship\(/.test(rd("src/app/api/student/friends/report/route.js")));
+  for (const r of ["friend-reports/route.js", "friend-reports/act/route.js", "friend-reports/reinstate/route.js"]) t(`admin route ${r} requires admin cookie`, /isAdminRequest\(request\)\) return jerr\("admin login required", 401\)/.test(rd("src/app/api/admin/" + r)));
+  const adminSrc = ["route.js", "act/route.js", "reinstate/route.js"].map((r) => rd("src/app/api/admin/friend-reports/" + r)).join("\n") + rd("src/lib/friendsModeration.js");
+  t("no delete calls in moderation code", !/\.delete\(|\.rpc\(/.test(adminSrc));
+  t("admin queue never selects contact fields", !/\b(email|phone|school|parent_child)\b/.test(rd("src/app/api/admin/friend-reports/route.js").replace(/^\/\/.*$/gm, "")));
+  const page = rd("src/app/admin/friend-reports/page.js");
+  t("admin page exists, English only, not linked from the app", /Friend reports/.test(page) && !/friend-reports/.test(rd("src/app/ClaudeApp.js")));
+  const sql = rd("supabase/migrations/20261213000000_friends_moderation.sql");
+  const code = sql.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
+  t("moderation sql: no drop / delete / truncate", !/\b(drop|delete|truncate)\b/i.test(code.replace(/on delete (cascade|set null)/gi, "")));
+  t("moderation sql: new tables if not exists", ["student_moderation", "student_moderation_audit", "student_notices"].every((n) => new RegExp(`create table if not exists public\\.${n}\\b`).test(code)));
+  t("moderation sql: columns added idempotently", /add column if not exists reviewed_at/.test(code) && /add column if not exists resolution/.test(code) && /add column if not exists frozen_at/.test(code));
+  t("moderation sql: RLS on, service role only, no policies, no free-text notice column", /enable row level security/.test(code) && /revoke all on public\.%I from anon, authenticated/.test(code) && /grant all on public\.%I to service_role/.test(code) && !/create policy/i.test(code) && !/\bbody\b/i.test(code));
+  t("moderation sql: audit action list matches the engine", M.AUDIT_ACTIONS.every((a) => code.includes(`'${a}'`)));
+}
+
 // ---- No emoji / Korean in the new files ----
-for (const f of ["src/lib/studentFriends.js", "src/lib/studentFriendsCatalog.js", "src/lib/studentFriendsServer.js", "src/lib/studentFriendsCards.js", "src/app/api/parent/friends/child-mailbox/route.js", "src/app/api/parent/friends/child-friends/route.js", "tools/student_friends_selftest.mjs", "supabase/migrations/20261212000000_student_friends_and_inbox.sql"]) {
+for (const f of ["src/lib/studentFriends.js", "src/lib/studentFriendsCatalog.js", "src/lib/studentFriendsServer.js", "src/lib/studentFriendsCards.js", "src/app/api/parent/friends/child-mailbox/route.js", "src/app/api/parent/friends/child-friends/route.js", "tools/student_friends_selftest.mjs", "supabase/migrations/20261212000000_student_friends_and_inbox.sql", "supabase/migrations/20261213000000_friends_moderation.sql", "src/lib/friendsModeration.js", "src/lib/friendsModerationServer.js", "src/app/admin/friend-reports/page.js", "src/app/api/admin/friend-reports/route.js", "src/app/api/admin/friend-reports/act/route.js", "src/app/api/admin/friend-reports/reinstate/route.js"]) {
   const s = fs.readFileSync(path.join(root, f), "utf8");
   t(`${f}: no emoji / Korean`, !new RegExp("\\p{Extended_Pictographic}|\\uFE0F|[\\u1100-\\u11FF\\u3130-\\u318F\\uAC00-\\uD7AF]", "u").test(s));
 }

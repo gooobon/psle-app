@@ -1,7 +1,8 @@
 // Send a friend request by Friend ID. Every failure (miss, self, blocked, disabled, already linked, peer full) gives the SAME generic reply,
 // so this is not a way to find out who exists. Misses are counted durably: 5 in 15 minutes locks lookups.
 import { jerr, jok, readJson } from "@/lib/supabase/server";
-import { studentGuard, loadMySettings, loadFriendships, loadSettings, lookupLocked, lookupMiss, burst, countsFrom, dbErr, GENERIC_ID_MSG, pairOrder } from "@/lib/studentFriendsServer";
+import { studentGuard, loadMySettings, loadFriendships, loadSettings, lookupLocked, lookupMiss, burst, countsFrom, dbErr, missingTable, GENERIC_ID_MSG, pairOrder } from "@/lib/studentFriendsServer";
+import { loadModeration, friendsBlocked } from "@/lib/friendsModeration";
 import { normalizeFriendId, capProblem, expiresAtFor, peerView, REOPENABLE, CAPS, PENDING } from "@/lib/studentFriends";
 
 export const runtime = "nodejs";
@@ -30,6 +31,9 @@ export async function POST(request) {
   if (!peer.ok) return dbErr(peer.error);
   const ps = peer.map.get(target);
   if (!ps || !ps.enabled) return miss();
+  const tm = await loadModeration(g.admin, [target]);
+  if (!tm.ok && !missingTable(tm.error)) return dbErr(tm.error);
+  if (tm.ok && friendsBlocked(tm.map.get(target))) return miss();
 
   const mine = await loadFriendships(g.admin, g.id); if (mine.error) return dbErr(mine.error);
   const why = capProblem("request", countsFrom(mine.rows, g.id));
