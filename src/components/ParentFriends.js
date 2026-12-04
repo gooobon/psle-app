@@ -4,7 +4,7 @@
 import React from 'react';
 import { SERVER_AUTH, serverGet, serverPost, serverPut } from '@/lib/serverClient';
 import { STUDENT_FRIENDS } from '@/lib/supabase/config';
-import { friendsTabAvailable, statusLabel, groupFriendships, mergeMessages, directionLabel, shortDate } from '@/lib/parentFriendsUi';
+import { friendsTabAvailable, groupFriendships, mergeMessages, directionLabel, canDecline, pendingLabel, friendlyError, shortDate } from '@/lib/parentFriendsUi';
 
 const box = { background: '#fff', border: '1px solid #E2DBCF', borderRadius: 14, padding: '12px 14px', marginBottom: 12 };
 const h = { fontSize: 13, fontWeight: 800, color: '#1B2340', marginBottom: 8 };
@@ -42,12 +42,17 @@ export default function ParentFriends({ child }) {
   React.useEffect(() => { if (on) { load(); loadMail(''); } }, [on, load, loadMail]);
 
   if (!on) return null;
-  if (err) return <div style={{ ...box, color: '#B3261E', fontSize: 13 }}>{err}</div>;
+  if (err) return (
+    <div style={{ ...box, color: '#B3261E', fontSize: 13 }} role="alert">
+      <div>{err}</div>
+      <button style={{ ...btn, marginTop: 8 }} onClick={() => { load(); loadMail(''); }}>Retry</button>
+    </div>
+  );
   if (!d) return <div style={{ ...box, ...small }}>Loading…</div>;
 
   const s = d.settings || {};
   const g = groupFriendships(d.friendships);
-  const run = async (fn) => { setBusy(true); setMsg(''); const r = await fn(); setBusy(false); if (!r.ok) setMsg(r.error || 'Something went wrong.'); await load(); await loadMail(''); return r; };
+  const run = async (fn) => { setBusy(true); setMsg(''); const r = await fn(); setBusy(false); if (!r.ok) setMsg(friendlyError(r.error) || 'Something went wrong.'); await load(); await loadMail(''); return r; };
   const setEnabled = (enabled) => run(() => serverPut('/api/parent/friends/settings', { child: child.serverId, enabled, ...(enabled ? { confirmFriends: true } : {}) })).then((r) => { if (r.ok) setConsent(false); });
   const setApprove = (v) => run(() => serverPut('/api/parent/friends/settings', { child: child.serverId, enabled: !!s.enabled, parentMustApprove: v }));
   const saveName = () => run(() => serverPut('/api/parent/friends/settings', { child: child.serverId, enabled: !!s.enabled, friendName: name })).then((r) => { if (r.ok) setMsg('Friend name saved.'); });
@@ -116,8 +121,8 @@ export default function ParentFriends({ child }) {
             ))}
             {g.pending.map((f) => (
               <div key={f.id} style={row}>
-                <span style={{ fontSize: 13 }}>{f.friendName} <span style={small}>({statusLabel(f.status)})</span></span>
-                <button style={btn2} disabled={busy} onClick={() => act(f.id, 'decline')}>Decline</button>
+                <span style={{ fontSize: 13 }}>{f.friendName} <span style={small}>({pendingLabel(f)})</span></span>
+                {canDecline(f) && <button style={btn2} disabled={busy} onClick={() => act(f.id, 'decline')}>Decline</button>}
               </div>
             ))}
             {g.blocked.length > 0 && <div style={{ ...h, marginTop: 10 }}>Blocked</div>}

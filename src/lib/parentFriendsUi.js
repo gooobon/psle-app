@@ -17,6 +17,18 @@ export function groupFriendships(items) {
   };
 }
 
+// The server allows a parent Decline only when the child is the addressee (incoming). A request the child sent cannot be declined by the parent.
+export const canDecline = (f) => !!f && f.direction !== "outgoing" && (f.status === "pending_student" || f.status === "pending_parent");
+
+// Row label for a pending request: who sent it and who it waits for.
+export function pendingLabel(f) {
+  const dir = f && f.direction === "outgoing" ? "Sent by your child" : "Received by your child";
+  return `${dir}, ${statusLabel(f && f.status).replace(/^W/, "w")}`;
+}
+
+// Friendlier text for the server's generic 409.
+export const friendlyError = (e) => (e === "that is not possible now" ? "That request has already changed. The list has been refreshed." : e);
+
 // Appends a mailbox page, dropping duplicate ids (a new message may shift page edges).
 export function mergeMessages(prev, next) {
   const seen = new Set((prev || []).map((m) => m.id));
