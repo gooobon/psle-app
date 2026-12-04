@@ -97,6 +97,16 @@ test("two students: add by Friend ID, parent approval, stickers, study card, rep
   await expect(a.page.getByTestId("fr-locked")).toContainText("cannot send"); await shot(a.page, "fr-09-frozen-sender");
   await expect(a.page.getByTestId("fr-picker")).toHaveCount(0);
 
+  // 8b. Reopen the frozen thread as sender and reporter: locked, no picker, before any send
+  for (const [who, tag] of [[a, "sender"], [b, "reporter"]]) {
+    await who.page.reload();
+    await who.page.getByTestId("cq-friends-btn").click(); await who.page.getByTestId("fr-tabs-mailbox").click();
+    await who.page.getByTestId(`fr-thread-${fr.id}`).click();
+    await expect(who.page.getByTestId("fr-locked")).toBeVisible();
+    await expect(who.page.getByTestId("fr-picker")).toHaveCount(0);
+    await shot(who.page, `fr-09b-frozen-reopen-${tag}`);
+  }
+
   // 9. Unblock path: A blocks then unblocks B from the Friends tab
   await a.page.reload(); await a.page.getByTestId("cq-friends-btn").click();
   await a.page.getByTestId("fr-block").click(); await a.page.getByTestId("fr-block-confirm").click();

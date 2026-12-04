@@ -139,6 +139,8 @@ t("peer view has no forbidden keys", F.FORBIDDEN_PEER_KEYS.every((k) => !(k in p
 t("peer view has no leaked values", !/leak|P3/.test(text), text);
 t("peer view does not expose user ids", !text.includes(B) && !text.includes('"user_'));
 eq("friendName fallback", F.friendNameOf(null), "Friend");
+t("peer view frozen false by default", pv.frozen === false);
+t("peer view frozen when frozen_at set", F.peerView({ ...row, frozen_at: "2026-12-04T00:00:00Z" }, B, peerSettings, now).frozen === true);
 eq("direction incoming", F.peerView(row, B, peerSettings, now).direction, "incoming");
 const mv = F.messageView({ id: "m1", sender_id: A, recipient_id: B, kind: "sticker", preset_key: "sticker_star", payload: {}, created_at: "x", read_at: null, body: "x" }, B, "Nice work!");
 t("message view mine flag", mv.mine === false && F.messageView({ sender_id: A, kind: "k", preset_key: "p" }, A, "").mine === true);

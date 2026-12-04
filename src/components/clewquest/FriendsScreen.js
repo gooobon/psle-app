@@ -114,6 +114,8 @@ function FriendsTab({ data, reload, setToast }) {
   );
 }
 
+const FROZEN_MSG = "This chat is paused while your report is checked.";
+
 function Thread({ thread, catalog, onBack, setToast, onChanged }) {
   const [msgs, setMsgs] = useState(null);
   const [err, setErr] = useState("");
@@ -123,7 +125,7 @@ function Thread({ thread, catalog, onBack, setToast, onChanged }) {
   const [busy, setBusy] = useState(false);
   const [reporting, setReporting] = useState(null);
   const groups = groupCatalog(catalog);
-  const load = useCallback(async () => { const r = await cqGet("/api/student/inbox/thread?id=" + encodeURIComponent(thread.id)); if (r.ok) setMsgs(r.messages); else setErr(msg(r, "Could not open this chat.")); onChanged(); }, [thread.id, onChanged]);
+  const load = useCallback(async () => { const r = await cqGet("/api/student/inbox/thread?id=" + encodeURIComponent(thread.id)); if (r.ok) { setMsgs(r.messages); if (r.friendship && r.friendship.frozen) setLocked((cur) => cur || FROZEN_MSG); } else setErr(msg(r, "Could not open this chat.")); onChanged(); }, [thread.id, onChanged]);
   useEffect(() => { load(); }, [load]);
   async function send(entry) {
     setBusy(true); setErr("");
@@ -136,7 +138,7 @@ function Thread({ thread, catalog, onBack, setToast, onChanged }) {
   async function report(messageId, reason) {
     setReporting(null);
     const r = await cqPost("/api/student/friends/report", { friendshipId: thread.id, messageId, reason });
-    if (r.ok) { setToast("Report sent. Thank you."); setLocked("This chat is paused while your report is checked."); } else setErr(msg(r, "Could not send the report."));
+    if (r.ok) { setToast("Report sent. Thank you."); setLocked(FROZEN_MSG); } else setErr(msg(r, "Could not send the report."));
   }
   return (
     <div data-testid="fr-thread">
