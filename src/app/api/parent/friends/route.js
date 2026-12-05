@@ -6,12 +6,17 @@ import { parentView } from "@/lib/studentFriends";
 export const runtime = "nodejs";
 
 export async function GET(request) {
-  const g = await parentGuard(new URL(request.url).searchParams.get("child") || ""); if (g.err) return g.err;
-  const s = await loadMySettings(g.admin, g.childId);
-  if (!s.ok) return dbErr(s.error);
+  // Round 1: currentUser (profile + moderation). Round 2: parent link check, my settings and friendships together.
+  // Round 3: peer settings (needs the friendship rows). Peer settings cannot be joined without new SQL.
+  const child = new URL(request.url).searchParams.get("child") || "";
+  const g = await parentGuard(child, (admin) => Promise.all([loadMySettings(admin, child), loadFriendships(admin, child)]));
+  if (g.err) return g.err;
+  const { t, admin } = g;
+  const [s, f] = g.extra;
+  if (!s.ok) return t.apply(dbErr(s.error));
   const settings = { enabled: !!(s.row && s.row.enabled), parentMustApprove: s.row ? s.row.parent_must_approve !== false : true, friendName: (s.row && s.row.friend_name) || null, consentAt: (s.row && s.row.friends_consent_at) || null };
-  const f = await loadFriendships(g.admin, g.childId); if (f.error) return dbErr(f.error);
-  const peers = await loadSettings(g.admin, f.rows.map((r) => otherOf(r, g.childId))); if (!peers.ok) return dbErr(peers.error);
+  if (f.error) return t.apply(dbErr(f.error));
+  const peers = await loadSettings(admin, f.rows.map((r) => otherOf(r, g.childId))); if (!peers.ok) return t.apply(dbErr(peers.error));
   const items = f.rows.map((r) => parentView(r, g.childId, peers.map.get(otherOf(r, g.childId))));
-  return jok({ settings, awaitingApproval: items.filter((i) => i.needsApproval), friendships: items });
+  return t.apply(jok({ settings, awaitingApproval: items.filter((i) => i.needsApproval), friendships: items }));
 }

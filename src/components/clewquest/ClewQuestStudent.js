@@ -11,8 +11,9 @@ import { Art, ASSET_KEYS } from "./Art";
 import CharacterBuilder from "./CharacterBuilder";
 import { LandingArt } from "./AuthScreens";
 import { Page, LogoBadge, IslandPill, ISLAND_PILLS, T, FONT, mainBtn, secondaryBtn, linkBtn } from "./Shell";
-import { cqGet, cacheCharacter, readCachedCharacter, takeLastAward, loadStateWithPrefetch } from "@/lib/clewquest/client";
+import { cqGet, cacheCharacter, readCachedCharacter, takeLastAward, loadStateWithPrefetch, prefetchInbox } from "@/lib/clewquest/client";
 import { markIsland } from "@/lib/clewquest/perf";
+import { STUDENT_FRIENDS } from "@/lib/supabase/config";
 import FriendsButton from "./FriendsButton";
 
 // Clew home (pose frames, history, level cards) is its own chunk: the island landing never loads it.
@@ -109,15 +110,15 @@ export default function ClewQuestStudent({ user, onLogout, renderPractice, onLea
   const grade = questGrade(user.grade); // the student's own grade (ClaudeApp only mounts this shell when it has a config)
   const subjects = subjectsFor(grade);
   const [from, setFrom] = useState("landing"); // where practice / Today was opened from, to return there
-  const [view, setView] = useState("loading"); // loading | builder | edit | landing | home | practice | today | shop
+  const [view, setView] = useState(() => (readCachedCharacter(uid) ? "landing" : "loading")); // a cached character renders the island at once; load() revalidates // loading | builder | edit | landing | home | practice | today | shop
   const [st, setSt] = useState(null);
-  const [character, setCharacter] = useState(null);
+  const [character, setCharacter] = useState(() => readCachedCharacter(uid));
   const [subject, setSubject] = useState(null);
   const [toast, setToast] = useState(null);
   const [award, setAward] = useState(0);
   const [failed, setFailed] = useState(false);
   const [skipped, setSkipped] = useState(false); // "Skip for now" in the builder: no forced builder again this visit
-  const viewRef = useRef("loading"); // latest view, so a late load() never overrides where the user already went
+  const viewRef = useRef(readCachedCharacter(uid) ? "landing" : "loading"); // latest view, so a late load() never overrides where the user already went
   viewRef.current = view;
 
   const load = useCallback(async (next) => {
@@ -138,7 +139,7 @@ export default function ClewQuestStudent({ user, onLogout, renderPractice, onLea
     if (v) setView(v);
     return r;
   }, [uid, skipped]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load().then((r) => { if (r && STUDENT_FRIENDS) prefetchInbox(); }); }, [load]); // once the island state is in, warm the mailbox (Friends flag ON only)
   useEffect(() => { const i = new Image(); i.src = "/clewquest/landing/four-islands.webp"; }, []); // warm the island art while state loads
   useEffect(() => { if (view === "home") setAward(takeLastAward()); }, [view]);
 

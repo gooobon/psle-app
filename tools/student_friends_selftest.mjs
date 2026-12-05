@@ -343,9 +343,9 @@ const count = (db) => Object.fromEntries(Object.entries(db.T).map(([k, v]) => [k
 {
   const rd = (f) => fs.readFileSync(path.join(root, f), "utf8");
   const guard = rd("src/lib/studentFriendsServer.js");
-  t("studentGuard checks friends suspension", /friendsBlocked\(m\.map\.get\(me\.profile\.id\)\)/.test(guard) && /SUSPENDED_MSG/.test(guard));
+  t("studentGuard checks friends suspension", /friendsBlocked\(me\.moderation\)/.test(guard) && /SUSPENDED_MSG/.test(guard));
   const studentRoutes = ["friends/route.js", "friends/act/route.js", "friends/code/route.js", "friends/name/route.js", "friends/report/route.js", "friends/requests/route.js", "friends/requests/act/route.js", "friends/summary/route.js", "inbox/route.js", "inbox/hide/route.js", "inbox/thread/route.js"];
-  t("every student friends route uses studentGuard", studentRoutes.every((r) => /studentGuard\(\)/.test(rd("src/app/api/student/" + r))), studentRoutes.filter((r) => !/studentGuard\(\)/.test(rd("src/app/api/student/" + r))));
+  t("every student friends route uses studentGuard", studentRoutes.every((r) => /studentGuard\((\{ strict: true \})?\)/.test(rd("src/app/api/student/" + r))), studentRoutes.filter((r) => !/studentGuard\((\{ strict: true \})?\)/.test(rd("src/app/api/student/" + r))));
   t("password sign-in checks suspension", /suspendedCheck/.test(rd("src/app/api/auth/student/login/route.js")));
   t("picture sign-in checks suspension", /suspendedCheck/.test(rd("src/app/api/auth/student/picture-login/route.js")));
   t("session restore treats a suspended student as signed out", /account_suspended_at/.test(rd("src/lib/supabase/server.js")));

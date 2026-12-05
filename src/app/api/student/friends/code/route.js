@@ -6,7 +6,7 @@ import { formatFriendId } from "@/lib/studentFriends";
 export const runtime = "nodejs";
 
 export async function POST() {
-  const g = await studentGuard(); if (g.err) return g.err;
+  const g = await studentGuard({ strict: true }); if (g.err) return g.err;
   const b = await burst(g.admin, g.id); if (b) return b;
   const s = await loadMySettings(g.admin, g.id);
   if (!s.ok) return dbErr(s.error);

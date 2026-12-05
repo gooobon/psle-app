@@ -19,11 +19,14 @@ export function createLoginGuard({ memory, cfg = CLEWQUEST.lockout }) {
     // BEFORE the sign-in. -> { locked: boolean } or { error: true }
     async begin(admin, username, ipHash) {
       if (!memory.hit(memKey(username), memLim)) return { locked: true };
-      const ip = await admin.rpc("clewquest_login_status", { p_scope: "ip", p_key: String(ipHash) });
+      // IP status and the atomic username count are independent: one round trip. The count is still made BEFORE the sign-in.
+      const [ip, u] = await Promise.all([
+        admin.rpc("clewquest_login_status", { p_scope: "ip", p_key: String(ipHash) }),
+        admin.rpc("clewquest_login_try", { p_scope: "user", p_key: norm(username), p_max: cfg.max, p_window_secs: winSecs, p_lock_secs: lockSecs }),
+      ]);
       if (ip.error) return { error: true };
-      if (ip.data) return { locked: true };
-      const u = await admin.rpc("clewquest_login_try", { p_scope: "user", p_key: norm(username), p_max: cfg.max, p_window_secs: winSecs, p_lock_secs: lockSecs });
       if (u.error || typeof u.data !== "boolean") return { error: true };
+      if (ip.data) return { locked: true };
       return { locked: u.data === false };
     },
     // AFTER a failed sign-in: record the username against the IP (distinct-username cap). -> { error: boolean }

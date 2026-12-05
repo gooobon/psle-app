@@ -3,7 +3,8 @@
 import { adminClient, currentUser, serverAuthEnabled, jerr } from "@/lib/supabase/server";
 import { STUDENT_FRIENDS } from "@/lib/supabase/config";
 import { sgtDate } from "@/lib/activity";
-import { loadModeration, friendsBlocked, SUSPENDED_MSG } from "@/lib/friendsModeration";
+import { startTiming } from "@/lib/supabase/timing";
+import { friendsBlocked, SUSPENDED_MSG } from "@/lib/friendsModeration";
 import { CAPS, ALPHABET, newFriendCode, isExpired, pairOrder, otherOf, PENDING } from "@/lib/studentFriends";
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -19,27 +20,37 @@ export function missingTable(e) {
 // Map a Supabase error to a route response.
 export const dbErr = (e) => (missingTable(e) ? jerr("friends are not set up yet", 503) : jerr("could not complete", 500));
 
-export async function studentGuard() {
+// strict: true (every write route) asks Supabase Auth to confirm the session is not revoked (getUser) instead of trusting local claims.
+export async function studentGuard({ strict = false } = {}) {
   if (!friendsOn()) return { err: jerr("friends disabled", 404) };
-  const me = await currentUser();
+  const t = startTiming();
+  const me = await currentUser({ strict });
   if (!me || me.profile.role !== "student") return { err: jerr("student login required", 401) };
-  const admin = adminClient();
+  t.add(2); // currentUser: profile + moderation (one parallel round)
+  const admin = t.count(adminClient());
   // Suspension (friends-only or whole account) is enforced here for every student friends route. One generic message.
-  const m = await loadModeration(admin, [me.profile.id]);
-  if (!m.ok && !missingTable(m.error)) return { err: jerr("could not complete", 500) }; // table missing = SQL not applied = nobody suspended
-  if (m.ok && friendsBlocked(m.map.get(me.profile.id))) return { err: jerr(SUSPENDED_MSG, 403) };
-  return { me, id: me.profile.id, admin };
+  // currentUser already read student_moderation for this student: reuse it instead of a second round trip.
+  if (me.moderationError && !missingTable(me.moderationError)) return { err: jerr("could not complete", 500) }; // table missing = SQL not applied = nobody suspended
+  if (friendsBlocked(me.moderation)) return { err: jerr(SUSPENDED_MSG, 403) };
+  return { me, id: me.profile.id, admin, t };
 }
-export async function parentGuard(childId) {
+// work (optional): admin => Promise, started at the same time as the parent_child link check (one round instead of two).
+// Its result is returned as `extra` and is only handed to the route when the link check passes.
+export async function parentGuard(childId, work) {
   if (!friendsOn()) return { err: jerr("friends disabled", 404) };
+  const t = startTiming();
   const me = await currentUser();
   if (!me || me.profile.role !== "parent") return { err: jerr("parent login required", 401) };
   if (!UUID.test(childId || "")) return { err: jerr("bad child", 400) };
-  const admin = adminClient();
-  const { data, error } = await admin.from("parent_child").select("child_id").eq("parent_id", me.profile.id).eq("child_id", childId).maybeSingle();
+  t.add(2); // currentUser: profile + moderation (one parallel round)
+  const admin = t.count(adminClient());
+  const [{ data, error }, extra] = await Promise.all([
+    admin.from("parent_child").select("child_id").eq("parent_id", me.profile.id).eq("child_id", childId).maybeSingle(),
+    work ? work(admin) : null,
+  ]);
   if (error) return { err: jerr("could not complete", 500) };
   if (!data) return { err: jerr("not your child", 403) };
-  return { me, admin, parentId: me.profile.id, childId };
+  return { me, admin, parentId: me.profile.id, childId, extra, t };
 }
 
 // Durable burst limit on a mutating route (fail closed). Returns a Response when blocked, else null.
