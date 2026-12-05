@@ -60,3 +60,11 @@ export function pickerState({ loaded, loadFailed, locked }) {
   if (!loaded) return "loading";
   return "open";
 }
+
+// Which view a finished load() may switch to. An explicit load (the caller named a target, e.g. after practice) always applies.
+// An implicit load (first load, or the re-run after "Skip for now") only applies while the screen is still the loading/builder
+// screen: if the student already moved on (landing, Friends, ...), the late response must not snap them back. Returns "" for "leave the view alone".
+export function lateLoadView(current, target, explicit) {
+  if (explicit) return target;
+  return current === "loading" || current === "builder" ? target : "";
+}

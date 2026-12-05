@@ -1,7 +1,8 @@
 "use client";
 // ClewQuest student shell: builder -> four-island landing -> Clew home. Practice screens are the EXISTING ones (renderPractice);
 // nothing here is ever rendered on solve / question / marking screens.
-import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { lateLoadView } from "@/lib/friendsUi";
 import { CLEWQUEST } from "@/lib/clewquest/config";
 import { stageFromTotal, stageAssetKey, questGrade, subjectsFor, tintForStage } from "@/lib/clewquest/logic";
 import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
@@ -10,7 +11,7 @@ import { Art, ASSET_KEYS } from "./Art";
 import CharacterBuilder from "./CharacterBuilder";
 import { LandingArt } from "./AuthScreens";
 import { Page, LogoBadge, IslandPill, ISLAND_PILLS, T, FONT, mainBtn, secondaryBtn, linkBtn } from "./Shell";
-import { cqGet, cacheCharacter, readCachedCharacter, takeLastAward, takePrefetchedState } from "@/lib/clewquest/client";
+import { cqGet, cacheCharacter, readCachedCharacter, takeLastAward, loadStateWithPrefetch } from "@/lib/clewquest/client";
 import { markIsland } from "@/lib/clewquest/perf";
 import FriendsButton from "./FriendsButton";
 
@@ -116,14 +117,15 @@ export default function ClewQuestStudent({ user, onLogout, renderPractice, onLea
   const [award, setAward] = useState(0);
   const [failed, setFailed] = useState(false);
   const [skipped, setSkipped] = useState(false); // "Skip for now" in the builder: no forced builder again this visit
+  const viewRef = useRef("loading"); // latest view, so a late load() never overrides where the user already went
+  viewRef.current = view;
 
   const load = useCallback(async (next) => {
     // Islands need only character + totals + stage. The 30-day thread history is fetched only for Clew home.
     // The first load can reuse the request ClaudeApp started in parallel with the session check (single use, 20 s max).
     const wantHistory = next === "home";
-    const pre = wantHistory ? null : takePrefetchedState();
-    const r = await (pre || cqGet("/api/clewquest/state" + (wantHistory ? "?history=1" : "")));
-    if (!r.ok) { setFailed(true); const cached = readCachedCharacter(uid); if (cached) { setCharacter(cached); setView(next || "landing"); } return null; }
+    const r = await loadStateWithPrefetch("/api/clewquest/state" + (wantHistory ? "?history=1" : ""), !wantHistory); // a 401 prefetch from the logged-out landing is not reused
+    if (!r.ok) { setFailed(true); const cached = readCachedCharacter(uid); if (cached) { setCharacter(cached); { const v = lateLoadView(viewRef.current, next || "landing", !!next); if (v) setView(v); } } return null; }
     setFailed(false); setSt(r); setCharacter(r.character);
     if (r.character) cacheCharacter(uid, r.character);
     try { // stage-up celebration: compare with the last stage this device showed (new clewquest_* key only)
@@ -131,7 +133,9 @@ export default function ClewQuestStudent({ user, onLogout, renderPractice, onLea
       r.leveledUp = !!r.stage && r.stage > seen;
       if (r.stage && r.stage !== seen && (next === "home" || r.stage < seen)) localStorage.setItem(k, String(r.stage));
     } catch { r.leveledUp = false; }
-    setView(r.character ? (next || "landing") : skipped ? (next === "home" ? "landing" : next || "landing") : "builder");
+    const target = r.character ? (next || "landing") : skipped ? (next === "home" ? "landing" : next || "landing") : "builder";
+    const v = lateLoadView(viewRef.current, target, !!next); // an implicit load (no target) must not undo a view the user already opened
+    if (v) setView(v);
     return r;
   }, [uid, skipped]);
   useEffect(() => { load(); }, [load]);
