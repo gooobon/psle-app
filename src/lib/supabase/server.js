@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { SERVER_AUTH, kidEmail } from "./config";
+import { verifiedAuthUser } from "./verifiedUser";
 
 export function serverAuthEnabled() {
   return SERVER_AUTH && !!process.env.NEXT_PUBLIC_SUPABASE_URL && !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -35,16 +36,18 @@ export async function readJson(request) { try { return (await request.json()) ||
 // Returns { user, profile } for a logged-in caller, or null.
 export async function currentUser() {
   const sb = await sessionClient();
-  const { data } = await sb.auth.getUser();
-  if (!data?.user) return null;
-  const { data: profile } = await adminClient().from("profiles").select("*").eq("id", data.user.id).maybeSingle();
+  const user = await verifiedAuthUser(sb);
+  if (!user) return null;
+  const admin = adminClient();
+  // Profile and moderation are independent reads: one round trip, not two. Errors / missing table = not suspended.
+  const [{ data: profile }, { data: m }] = await Promise.all([
+    admin.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+    admin.from("student_moderation").select("account_suspended_at").eq("child_id", user.id).maybeSingle(),
+  ]);
   if (!profile) return null;
-  // Soft account suspension (friends moderation): a suspended student is treated as signed out. Nothing is deleted. Errors / missing table = not suspended.
-  if (profile.role === "student") {
-    const { data: m } = await adminClient().from("student_moderation").select("account_suspended_at").eq("child_id", profile.id).maybeSingle();
-    if (m && m.account_suspended_at) return null;
-  }
-  return { user: data.user, profile };
+  // Soft account suspension (friends moderation): a suspended student is treated as signed out. Nothing is deleted.
+  if (profile.role === "student" && m && m.account_suspended_at) return null;
+  return { user, profile };
 }
 
 // pictureCode (optional, ClewQuest): true only for a student whose server account signs in with a picture code (app_metadata).
