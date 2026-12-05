@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import { isReusablePrefetch, resolvePrefetched } from "../src/lib/clewquest/prefetch.js";
+let n = 0; const ok = (name) => { n++; console.log("ok -", name); };
+assert.equal(isReusablePrefetch(null, 1000), false); ok("no entry");
+assert.equal(isReusablePrefetch({ t: 0 }, 19999), true); ok("fresh");
+assert.equal(isReusablePrefetch({ t: 0 }, 20000), false); ok("stale");
+let fresh = 0; const f = async () => { fresh++; return { ok: true, status: 200, from: "fresh" }; };
+let r = await resolvePrefetched(Promise.resolve({ ok: true, from: "pre" }), f);
+assert.equal(r.from, "pre"); assert.equal(fresh, 0); ok("ok prefetch reused, no second request");
+r = await resolvePrefetched(Promise.resolve({ ok: false, status: 401 }), f);
+assert.equal(r.from, "fresh"); assert.equal(fresh, 1); ok("401 prefetch not reused");
+r = await resolvePrefetched(Promise.resolve({ ok: false, status: 0 }), f);
+assert.equal(fresh, 2); ok("network-error prefetch not reused");
+r = await resolvePrefetched(Promise.reject(new Error("x")), f);
+assert.equal(fresh, 3); ok("rejected prefetch not reused");
+r = await resolvePrefetched(null, f);
+assert.equal(fresh, 4); ok("no prefetch -> fresh");
+console.log(`clewquest_prefetch_selftest: ${n} pass`);

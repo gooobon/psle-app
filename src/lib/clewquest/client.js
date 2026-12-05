@@ -1,6 +1,7 @@
 // Browser helpers for ClewQuest. Only writes new `clewquest_*` keys; never reads or modifies `genius_*` keys.
 import { clewquestEnabled } from "./config.js";
 import { addSetRewards } from "../setRewards.js";
+import { isReusablePrefetch, resolvePrefetched } from "./prefetch.js";
 
 async function call(path, method, body) {
   try {
@@ -17,7 +18,9 @@ export const cqPut = (p, b) => call(p, "PUT", b || {});
 // Single use and short lived: later loads (after an award) always hit the network, so totals are never stale.
 let _pre = null;
 export function prefetchState() { _pre = { t: Date.now(), p: call("/api/clewquest/state", "GET") }; }
-export function takePrefetchedState() { const v = _pre; _pre = null; return v && Date.now() - v.t < 20000 ? v.p : null; }
+export function takePrefetchedState() { const v = _pre; _pre = null; return isReusablePrefetch(v, Date.now()) ? v.p : null; }
+// Uses the prefetch only if it is fresh AND ok; a logged-out 401 prefetch falls through to a fresh authenticated GET.
+export const loadStateWithPrefetch = (path, usePrefetch) => resolvePrefetched(usePrefetch ? takePrefetchedState() : null, () => cqGet(path));
 export const CACHE_KEY = "clewquest_character_v1";
 export const LAST_AWARD_KEY = "clewquest_last_award_v1";
 export function cacheCharacter(userId, character) { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ userId, character })); } catch {} }

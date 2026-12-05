@@ -8,6 +8,8 @@ import ParentExams from '@/components/ParentExams';
 import { SERVER_AUTH, WRONG_ANSWERS_SYNC, PARENT_HOMEWORK, REWARDS, LEARNING_DASHBOARD, MOCK_EXAMS_ENABLED, CHINESE_MOCK_ENABLED, serverPost, serverGet, serverPut } from "@/lib/serverClient";
 import LearningDashboard, { skillName } from "@/components/LearningDashboard";
 import ParentRewards from "@/components/ParentRewards";
+import ParentFriends from "@/components/ParentFriends";
+import { friendsTabAvailable } from "@/lib/parentFriendsUi";
 import ParentChildSettings from "@/components/ParentChildSettings";
 import ChildCard from "@/components/clewquest/ParentPictureReset";
 import AddChild from "@/components/clewquest/AddChild";
@@ -18,7 +20,7 @@ import { causeLabel } from "@/lib/wrongNotebook";
 import ParentAssignPractice from "@/components/ParentAssignPractice";
 import ParentMistakeDetail from "@/components/ParentMistakeDetail";
 import ParentWeakSpots from "@/components/ParentWeakSpots";
-import { PARENT_DETAIL } from "@/lib/supabase/config";
+import { PARENT_DETAIL, STUDENT_FRIENDS } from "@/lib/supabase/config";
 
 // ── Parent: homework status (flag NEXT_PUBLIC_PARENT_HOMEWORK_ENABLED, default off) ──
 function HomeworkStatus({child, refreshKey}){
@@ -784,7 +786,7 @@ function ParentApp({user, linkedStudents, onLogout, getProgress, setProgress, re
           </>
         )} {child&&(
           <div style={{display:"flex",gap:5,padding:"10px 0 0",overflowX:"auto"}}>
-            {[["overview","Overview"],...(SERVER_AUTH&&LEARNING_DASHBOARD&&child?.serverId?[["learning","Learning"]]:[]),["mistakes","Mistakes"],["settings","Settings"],["mock","Mock"],...(SERVER_AUTH&&REWARDS&&child?.serverId?[["rewards","Rewards"]]:[]),...(SERVER_AUTH&&MOCK_EXAMS_ENABLED&&child?.serverId&&(subject==="English"||(CHINESE_MOCK_ENABLED&&subject==="Chinese"))?[["papers","Papers"]]:[])].map(([t,l])=>(
+            {[["overview","Overview"],...(SERVER_AUTH&&LEARNING_DASHBOARD&&child?.serverId?[["learning","Learning"]]:[]),["mistakes","Mistakes"],["settings","Settings"],["mock","Mock"],...(SERVER_AUTH&&REWARDS&&child?.serverId?[["rewards","Rewards"]]:[]),...(friendsTabAvailable({serverAuth:SERVER_AUTH,friendsFlag:STUDENT_FRIENDS,child})?[["friends","Friends"]]:[]),...(SERVER_AUTH&&MOCK_EXAMS_ENABLED&&child?.serverId&&(subject==="English"||(CHINESE_MOCK_ENABLED&&subject==="Chinese"))?[["papers","Papers"]]:[])].map(([t,l])=>(
               <button key={t} onClick={()=>setTab(t)} style={{background:tab===t?"#1F3F95":"#F6F2EA",border:"none",borderRadius:999,padding:"8px 14px",color:tab===t?"#fff":"#1B2340",fontSize:11,fontWeight:800,cursor:"pointer",whiteSpace:"nowrap",flexShrink:0}}>
                 {l}
               </button>
@@ -806,10 +808,11 @@ function ParentApp({user, linkedStudents, onLogout, getProgress, setProgress, re
           </div>
         )}
         {parentToast&&<ComingSoonToast message={parentToast} onDone={()=>setParentToast(null)}/>}
-        {child&&tab!=="rewards"&&tab!=="learning"&&tab!=="papers"&&!LIVE_CONTENT[`${grade}_${subject}`]&&<ComingSoonScreen grade={grade} subject={subject}/>}
+        {child&&tab!=="rewards"&&tab!=="friends"&&tab!=="learning"&&tab!=="papers"&&!LIVE_CONTENT[`${grade}_${subject}`]&&<ComingSoonScreen grade={grade} subject={subject}/>}
         {child&&SERVER_AUTH&&LEARNING_DASHBOARD&&child.serverId&&tab==="learning" && (["English","Chinese"].includes(subject)?<LearningDashboard childId={child.serverId} subject={subject}/>:<ComingSoonScreen grade={grade} subject={subject}/>)}
         {child&&SERVER_AUTH&&MOCK_EXAMS_ENABLED&&child.serverId&&(subject==="English"||(CHINESE_MOCK_ENABLED&&subject==="Chinese"))&&tab==="papers" && <ParentExams child={child}/>}
         {child&&SERVER_AUTH&&REWARDS&&tab==="rewards" && <ParentRewards child={child}/>}
+        {child&&friendsTabAvailable({serverAuth:SERVER_AUTH,friendsFlag:STUDENT_FRIENDS,child})&&tab==="friends" && <ParentFriends child={child}/>}
         {child&&LIVE_CONTENT[`${grade}_${subject}`]&&tab==="overview"  && <ParentOverview  child={child} history={history} settings={settings} subject={subject}/>}
         {child&&LIVE_CONTENT[`${grade}_${subject}`]&&tab==="mistakes"  && <ParentMistakesTab child={child} history={history} grade={grade} subject={subject} homeworkSimilarFor={homeworkSimilarFor} homeworkRunnable={homeworkRunnable} notebookMistakes={prog?.mistakes||[]}/>}
         {child&&LIVE_CONTENT[`${grade}_${subject}`]&&tab==="settings"  && <ParentSettings  child={child} settings={settings} onUpdate={updateSetting}/>}
