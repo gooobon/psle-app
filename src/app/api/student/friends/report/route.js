@@ -7,7 +7,7 @@ import { capProblem, REPORT_REASONS } from "@/lib/studentFriends";
 export const runtime = "nodejs";
 
 export async function POST(request) {
-  const g = await studentGuard(); if (g.err) return g.err;
+  const g = await studentGuard({ strict: true }); if (g.err) return g.err;
   const b = await burst(g.admin, g.id); if (b) return b;
   const body = await readJson(request);
   const reason = String(body.reason || "");

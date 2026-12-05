@@ -34,20 +34,22 @@ export const jok = (body = {}) => Response.json({ ok: true, ...body }, { headers
 export async function readJson(request) { try { return (await request.json()) || {}; } catch { return {}; } }
 
 // Returns { user, profile } for a logged-in caller, or null.
-export async function currentUser() {
+// strict: true skips the local JWT check and asks Supabase Auth (getUser), so a revoked session is refused. Use for writes / sensitive actions.
+export async function currentUser({ strict = false } = {}) {
   const sb = await sessionClient();
-  const user = await verifiedAuthUser(sb);
+  const user = strict ? (await sb.auth.getUser()).data?.user || null : await verifiedAuthUser(sb);
   if (!user) return null;
   const admin = adminClient();
   // Profile and moderation are independent reads: one round trip, not two. Errors / missing table = not suspended.
-  const [{ data: profile }, { data: m }] = await Promise.all([
+  const [{ data: profile }, { data: m, error: modErr }] = await Promise.all([
     admin.from("profiles").select("*").eq("id", user.id).maybeSingle(),
-    admin.from("student_moderation").select("account_suspended_at").eq("child_id", user.id).maybeSingle(),
+    admin.from("student_moderation").select("child_id,friends_suspended_at,account_suspended_at").eq("child_id", user.id).maybeSingle(),
   ]);
   if (!profile) return null;
   // Soft account suspension (friends moderation): a suspended student is treated as signed out. Nothing is deleted.
   if (profile.role === "student" && m && m.account_suspended_at) return null;
-  return { user, profile };
+  // moderation / moderationError are handed on so student Friends routes do not read student_moderation a second time.
+  return { user, profile, moderation: m || null, moderationError: modErr || null };
 }
 
 // pictureCode (optional, ClewQuest): true only for a student whose server account signs in with a picture code (app_metadata).

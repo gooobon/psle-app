@@ -2,7 +2,7 @@
 // ClewQuest picture-code sign-up and login (students). Parents keep their normal email/password login.
 import React, { useState } from "react";
 import { PICTURES, CODE_LENGTH, codeCopy } from "@/lib/clewquest/pictures";
-import { cqPost } from "@/lib/clewquest/client";
+import { cqPost, seedState } from "@/lib/clewquest/client";
 
 import { PictureIcon } from "./PictureIcon";
 import { T, FONT, mainBtn, inputStyle } from "@/lib/theme/tokens";
@@ -48,7 +48,7 @@ export function PictureLogin({ onDone, onUsePassword }) {
     setBusy(true);
     const r = await cqPost("/api/auth/student/picture-login", { username: username.trim(), sequence: seq });
     setBusy(false);
-    if (r.ok && r.profile) return onDone(r.profile);
+    if (r.ok && r.profile) { seedState(r.state); return onDone(r.profile); } // r.state: island state from the login response (client falls back to GET /api/clewquest/state if absent)
     setSeq([]);
     setLocked(r.status === 429);
     setErr(r.status === 429 ? "Locked for 15 minutes." : "That did not work. Try again.");

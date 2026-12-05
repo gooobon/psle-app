@@ -18,18 +18,25 @@ async function loadNotices(admin, id) {
 
 export async function GET() {
   const g = await studentGuard(); if (g.err) return g.err;
-  const notices = await loadNotices(g.admin, g.id);
-  const s = await loadMySettings(g.admin, g.id);
-  if (!s.ok) return dbErr(s.error);
-  if (!s.row || !s.row.enabled) return jok({ enabled: false, threads: [], notices });
-  const f = await loadFriendships(g.admin, g.id); if (f.error) return dbErr(f.error);
+  const done = (res) => g.t.apply(res);
+  // Round 1 (guard): profile + moderation. Round 2: notices, my settings, friendships. Round 3: peer settings, peer moderation and
+  // messages together (messages are read for every accepted friend and filtered to live peers in memory).
+  const [notices, s, f] = await Promise.all([loadNotices(g.admin, g.id), loadMySettings(g.admin, g.id), loadFriendships(g.admin, g.id)]);
+  if (!s.ok) return done(dbErr(s.error));
+  if (!s.row || !s.row.enabled) return done(jok({ enabled: false, threads: [], notices }));
+  if (f.error) return done(dbErr(f.error));
   const friends = f.rows.filter((r) => r.status === "accepted");
-  const peers = await loadSettings(g.admin, friends.map((r) => otherOf(r, g.id))); if (!peers.ok) return dbErr(peers.error);
+  if (!friends.length) return done(jok({ enabled: true, threads: [], notices }));
+  const peerIds = friends.map((r) => otherOf(r, g.id));
+  const [peers, pm, ms] = await Promise.all([
+    loadSettings(g.admin, peerIds),
+    loadModeration(g.admin, peerIds),
+    g.admin.from("student_messages").select("*").in("friendship_id", friends.map((r) => r.id)).or(visibleTo(g.id)).order("created_at", { ascending: false }).limit(500),
+  ]);
+  if (!peers.ok) return done(dbErr(peers.error));
   const live = friends.filter((r) => { const p = peers.map.get(otherOf(r, g.id)); return p && p.enabled; });
-  if (!live.length) return jok({ enabled: true, threads: [], notices });
-  const pm = await loadModeration(g.admin, live.map((r) => otherOf(r, g.id)));
-  const ms = await g.admin.from("student_messages").select("*").in("friendship_id", live.map((r) => r.id)).or(visibleTo(g.id)).order("created_at", { ascending: false }).limit(500);
-  if (ms.error) return dbErr(ms.error);
+  if (!live.length) return done(jok({ enabled: true, threads: [], notices }));
+  if (ms.error) return done(dbErr(ms.error));
   const threads = live.map((r) => {
     const mine = (ms.data || []).filter((m) => m.friendship_id === r.id);
     const last = mine[0];
@@ -40,11 +47,11 @@ export async function GET() {
       last: last ? messageView(last, g.id, captionFor(last.kind, last.preset_key, last.payload)) : null,
     };
   }).sort((a, b) => String((b.last && b.last.createdAt) || "").localeCompare(String((a.last && a.last.createdAt) || "")));
-  return jok({ enabled: true, threads, notices });
+  return done(jok({ enabled: true, threads, notices }));
 }
 
 export async function POST(request) {
-  const g = await studentGuard(); if (g.err) return g.err;
+  const g = await studentGuard({ strict: true }); if (g.err) return g.err;
   const b = await burst(g.admin, g.id); if (b) return b;
   const body = await readJson(request);
   const kind = String(body.kind || ""), key = String(body.presetKey || "");

@@ -18,9 +18,15 @@ export const cqPut = (p, b) => call(p, "PUT", b || {});
 // Single use and short lived: later loads (after an award) always hit the network, so totals are never stale.
 let _pre = null;
 export function prefetchState() { _pre = { t: Date.now(), p: call("/api/clewquest/state", "GET") }; }
+// Login already returned the island state: hand it to the island as if it were the prefetched response (no second request).
+export function seedState(state) { if (state && typeof state === "object") _pre = { t: Date.now(), p: Promise.resolve({ ok: true, status: 200, ...state }) }; }
 export function takePrefetchedState() { const v = _pre; _pre = null; return isReusablePrefetch(v, Date.now()) ? v.p : null; }
 // Uses the prefetch only if it is fresh AND ok; a logged-out 401 prefetch falls through to a fresh authenticated GET.
 export const loadStateWithPrefetch = (path, usePrefetch) => resolvePrefetched(usePrefetch ? takePrefetchedState() : null, () => cqGet(path));
+// Friends flag ON: the island warms the mailbox (single use, 20 s max) so opening Friends does not wait for it.
+let _inbox = null;
+export function prefetchInbox() { _inbox = { t: Date.now(), p: call("/api/student/inbox", "GET") }; }
+export function takePrefetchedInbox() { const v = _inbox; _inbox = null; return isReusablePrefetch(v, Date.now()) ? v.p : null; }
 export const CACHE_KEY = "clewquest_character_v1";
 export const LAST_AWARD_KEY = "clewquest_last_award_v1";
 export function cacheCharacter(userId, character) { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ userId, character })); } catch {} }
