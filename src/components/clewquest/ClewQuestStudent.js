@@ -10,7 +10,7 @@ import { Art, ASSET_KEYS } from "./Art";
 import CharacterBuilder from "./CharacterBuilder";
 import { LandingArt } from "./AuthScreens";
 import { Page, LogoBadge, IslandPill, ISLAND_PILLS, T, FONT, mainBtn, secondaryBtn, linkBtn } from "./Shell";
-import { cqGet, cacheCharacter, readCachedCharacter, takeLastAward, takePrefetchedState } from "@/lib/clewquest/client";
+import { cqGet, cacheCharacter, readCachedCharacter, takeLastAward, loadStateWithPrefetch } from "@/lib/clewquest/client";
 import { markIsland } from "@/lib/clewquest/perf";
 
 // Clew home (pose frames, history, level cards) is its own chunk: the island landing never loads it.
@@ -119,8 +119,7 @@ export default function ClewQuestStudent({ user, onLogout, renderPractice, onLea
     // Islands need only character + totals + stage. The 30-day thread history is fetched only for Clew home.
     // The first load can reuse the request ClaudeApp started in parallel with the session check (single use, 20 s max).
     const wantHistory = next === "home";
-    const pre = wantHistory ? null : takePrefetchedState();
-    const r = await (pre || cqGet("/api/clewquest/state" + (wantHistory ? "?history=1" : "")));
+    const r = await loadStateWithPrefetch("/api/clewquest/state" + (wantHistory ? "?history=1" : ""), !wantHistory); // a 401 prefetch from the logged-out landing is not reused
     if (!r.ok) { setFailed(true); const cached = readCachedCharacter(uid); if (cached) { setCharacter(cached); setView(next || "landing"); } return null; }
     setFailed(false); setSt(r); setCharacter(r.character);
     if (r.character) cacheCharacter(uid, r.character);
