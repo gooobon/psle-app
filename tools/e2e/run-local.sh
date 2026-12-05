@@ -96,6 +96,7 @@ start_next() {
       NEXT_PUBLIC_WRONG_ANSWERS_SYNC_ENABLED=true
       NEXT_PUBLIC_PARENT_HOMEWORK_ENABLED=true
       NEXT_PUBLIC_REWARDS_ENABLED=true
+      NEXT_PUBLIC_STUDENT_FRIENDS_ENABLED=true
     )
   fi
   local node_opts=()

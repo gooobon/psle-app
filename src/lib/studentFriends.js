@@ -121,6 +121,8 @@ export function peerView(row, me, peerSettings, now = new Date()) {
     direction: row.requester_id === me ? "outgoing" : "incoming",
     createdAt: row.created_at, expiresAt: PENDING.includes(status) ? row.expires_at : null,
     blockedByMe: status === "blocked" ? row.blocked_by === me : false,
+    // Additive: a report froze this friendship (frozen_at). Routes also OR in a suspended peer.
+    frozen: !!row.frozen_at,
   };
 }
 // Message as the reader sees it: caption is looked up by the caller (never stored).

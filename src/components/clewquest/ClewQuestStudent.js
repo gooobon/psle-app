@@ -12,9 +12,11 @@ import { LandingArt } from "./AuthScreens";
 import { Page, LogoBadge, IslandPill, ISLAND_PILLS, T, FONT, mainBtn, secondaryBtn, linkBtn } from "./Shell";
 import { cqGet, cacheCharacter, readCachedCharacter, takeLastAward, loadStateWithPrefetch } from "@/lib/clewquest/client";
 import { markIsland } from "@/lib/clewquest/perf";
+import FriendsButton from "./FriendsButton";
 
 // Clew home (pose frames, history, level cards) is its own chunk: the island landing never loads it.
 const ClewHome = lazy(() => import("./ClewHome"));
+const FriendsScreen = lazy(() => import("./FriendsScreen")); // opened only from the landing / home, never from practice or marking screens
 
 // Lightweight placeholder shown the instant Clew home is requested (no art, no network): replaced when state + chunk arrive.
 function HomeSkeleton() {
@@ -59,7 +61,7 @@ function WalkingClew({ artKey, tint, alt, walk }) {
   );
 }
 
-function Landing({ subjects, onOpen, onHome, onToday, onLogout, onLeave, onShop, pictureCode, toast, character, stage }) {
+function Landing({ serverId, onFriends, subjects, onOpen, onHome, onToday, onLogout, onLeave, onShop, pictureCode, toast, character, stage }) {
   const [showLink, setShowLink] = useState(false);
   const [pressed, setPressed] = useState(false);
   const [walk, setWalk] = useState(null);
@@ -92,7 +94,7 @@ function Landing({ subjects, onOpen, onHome, onToday, onLogout, onLeave, onShop,
         </LandingArt>
       </div>
       <div data-testid="cq-landing-bar" style={{ background: T.bg, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "12px 14px" }}>
-        <button data-testid="cq-today" onClick={onToday} style={todayBtn}>Today</button>
+        <span style={{ display: "inline-flex", gap: 8 }}><button data-testid="cq-today" onClick={onToday} style={todayBtn}>Today</button><FriendsButton serverId={serverId} onOpen={onFriends} /></span>
         {onLeave && <button data-testid="cq-leave" onClick={onLeave} style={{ ...todayBtn, height: 40 }}>Back to Today</button>}
         <button data-testid="cq-logout" onClick={onLogout} style={logoutPill}>Log out</button>
       </div>
@@ -142,8 +144,10 @@ export default function ClewQuestStudent({ user, onLogout, renderPractice, onLea
   }
   // "Today": the existing Today hub (daily target, homework, all subjects), unchanged; its back button returns here.
   function openToday() { setFrom(view === "home" ? "home" : "landing"); setSubject(null); setView("today"); }
+  function openFriends() { setFrom(view === "home" ? "home" : "landing"); setView("friends"); }
   if (view === "practice" && subject) return renderPractice(subjects[subject].appSubject, () => { setSubject(null); load(from); });
   if (view === "today") return renderPractice(null, () => load(from));
+  if (view === "friends") return <Suspense fallback={<HomeSkeleton />}><FriendsScreen onBack={() => setView(from === "home" ? "home" : "landing")} /></Suspense>;
   if (view === "shop") return <ShopScreen onBack={() => setView("landing")} />;
   if (view === "loading") return ( // marble card + the island art straight away (never plain text on a blank page)
     <Page testId="cq-loading">
@@ -153,7 +157,7 @@ export default function ClewQuestStudent({ user, onLogout, renderPractice, onLea
     </Page>
   );
   if (view === "builder" || view === "edit") return <CharacterBuilder initial={view === "edit" ? character : null} onLogout={onLogout} onSkip={view === "builder" ? () => { setSkipped(true); if (onLeaveQuest) onLeaveQuest(); else openToday(); } : null} onSaved={(c) => { cacheCharacter(uid, c); setCharacter(c); load("landing"); }} onCancel={view === "edit" ? () => setView("home") : null} />;
-  if (view === "home" && st && character) return <Suspense fallback={<HomeSkeleton />}><ClewHome uid={uid} grade={grade} getProgress={getProgress} st={st} character={character} award={award} subjects={subjects} onBack={() => setView("landing")} onEdit={() => setView("edit")} onOpen={openSubject} onToday={openToday} /></Suspense>;
+  if (view === "home" && st && character) return <Suspense fallback={<HomeSkeleton />}><ClewHome uid={uid} grade={grade} getProgress={getProgress} st={st} character={character} award={award} subjects={subjects} onBack={() => setView("landing")} onEdit={() => setView("edit")} onOpen={openSubject} onToday={openToday} serverId={uid} onFriends={openFriends} /></Suspense>;
   if (view === "home") return <HomeSkeleton />; // state still loading: show the skeleton, never a blank page
-  return <Landing subjects={subjects} onOpen={openSubject} onHome={() => { if (!character) setView("builder"); else if (st) { setView("home"); load("home"); } else { setView("home"); load("home").then((r) => { if (!r && !readCachedCharacter(uid)) setView("landing"); }); } }} onToday={openToday} onLogout={onLogout} onLeave={onLeaveQuest} onShop={() => setView("shop")} character={character} stage={st && st.thread ? stageFromTotal(st.thread.total || 0) : 1} pictureCode={!!user.pictureCode} toast={toast} />;
+  return <Landing serverId={uid} onFriends={openFriends} subjects={subjects} onOpen={openSubject} onHome={() => { if (!character) setView("builder"); else if (st) { setView("home"); load("home"); } else { setView("home"); load("home").then((r) => { if (!r && !readCachedCharacter(uid)) setView("landing"); }); } }} onToday={openToday} onLogout={onLogout} onLeave={onLeaveQuest} onShop={() => setView("shop")} character={character} stage={st && st.thread ? stageFromTotal(st.thread.total || 0) : 1} pictureCode={!!user.pictureCode} toast={toast} />;
 }

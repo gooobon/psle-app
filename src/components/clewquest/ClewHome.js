@@ -11,6 +11,7 @@ import PoseCycler from "./PoseCycler";
 import { Art, ASSET_KEYS } from "./Art";
 import { cqGet } from "@/lib/clewquest/client";
 import { T, FONT, mainBtn, secondaryBtn } from "./Shell";
+import FriendsButton from "./FriendsButton";
 
 // Level for one subject island: threads from the server, 2-week average from local history, never below the highest level reached.
 export function subjectLevel(uid, key, threads, prog) {
@@ -32,7 +33,7 @@ function History({ title, rows, empty, testId }) {
   );
 }
 
-export default function ClewHome({ uid, st, character, award, onBack, onEdit, onOpen, onToday, subjects, getProgress, grade }) {
+export default function ClewHome({ uid, st, character, award, onBack, onEdit, onOpen, onToday, subjects, getProgress, grade, serverId, onFriends }) {
   const [credits, setCredits] = useState(null);
   useEffect(() => { let live = true; cqGet("/api/student/rewards").then((r) => { if (live && r && r.ok) setCredits(r); }); return () => { live = false; }; }, []);
   const total = st.thread.total || 0, stage = stageFromTotal(total);
@@ -55,7 +56,7 @@ export default function ClewHome({ uid, st, character, award, onBack, onEdit, on
     <div data-testid="cq-home" style={{ width: "100%", maxWidth: 480, margin: "0 auto", padding: "18px 18px 40px", minHeight: "100vh", background: T.bg, color: T.ink, fontFamily: FONT, boxSizing: "border-box" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <button onClick={onBack} style={{ background: "none", border: "none", fontWeight: 700, cursor: "pointer", color: T.primary, fontFamily: FONT }}>Back to the islands</button>
-        <button data-testid="cq-today-home" onClick={onToday} style={todayBtn}>Today</button>
+        <span style={{ display: "inline-flex", gap: 8 }}><button data-testid="cq-today-home" onClick={onToday} style={todayBtn}>Today</button><FriendsButton serverId={serverId} onOpen={onFriends} testId="cq-friends-btn-home" /></span>
       </div>
       {award > 0 && <div data-testid="cq-award" style={{ background: "#EEF3E2", color: T.successText, fontWeight: 800, borderRadius: 14, padding: "10px 14px", margin: "10px 0" }}>+{fmt(award)} thread from your last round!</div>}
       {st.leveledUp && <div data-testid="cq-stageup" style={{ background: "#FBF1D6", color: T.ink, fontWeight: 800, borderRadius: 14, padding: "10px 14px", margin: "10px 0" }}>Your Clew grew to Stage {stage}!</div>}

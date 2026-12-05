@@ -139,6 +139,8 @@ t("peer view has no forbidden keys", F.FORBIDDEN_PEER_KEYS.every((k) => !(k in p
 t("peer view has no leaked values", !/leak|P3/.test(text), text);
 t("peer view does not expose user ids", !text.includes(B) && !text.includes('"user_'));
 eq("friendName fallback", F.friendNameOf(null), "Friend");
+t("peer view frozen false by default", pv.frozen === false);
+t("peer view frozen when frozen_at set", F.peerView({ ...row, frozen_at: "2026-12-04T00:00:00Z" }, B, peerSettings, now).frozen === true);
 eq("direction incoming", F.peerView(row, B, peerSettings, now).direction, "incoming");
 const mv = F.messageView({ id: "m1", sender_id: A, recipient_id: B, kind: "sticker", preset_key: "sticker_star", payload: {}, created_at: "x", read_at: null, body: "x" }, B, "Nice work!");
 t("message view mine flag", mv.mine === false && F.messageView({ sender_id: A, kind: "k", preset_key: "p" }, A, "").mine === true);
@@ -366,6 +368,29 @@ const count = (db) => Object.fromEntries(Object.entries(db.T).map(([k, v]) => [k
   t("moderation sql: audit action list matches the engine", M.AUDIT_ACTIONS.every((a) => code.includes(`'${a}'`)));
 }
 
+// ---- Student UI helpers + stickers (issue #161) ----
+{
+  const U = await import("../src/lib/friendsUi.js");
+  eq("badge: off -> 0", U.badgeCount({ enabled: false, unread: 3, pendingRequests: 2 }), 0);
+  eq("badge: unread + requests", U.badgeCount({ enabled: true, unread: 3, pendingRequests: 2 }), 5);
+  eq("badge: null -> 0", U.badgeCount(null), 0);
+  eq("badge label caps", [U.badgeLabel(4), U.badgeLabel(12)], ["4", "9+"]);
+  t("entry needs flag + server auth + server id", U.showFriendsEntry({ friendsFlag: true, serverAuth: true, serverId: "u1" }) && !U.showFriendsEntry({ friendsFlag: false, serverAuth: true, serverId: "u1" }) && !U.showFriendsEntry({ friendsFlag: true, serverAuth: false, serverId: "u1" }) && !U.showFriendsEntry({ friendsFlag: true, serverAuth: true, serverId: "" }));
+  const g = U.groupCatalog(C.publicCatalog());
+  eq("groups", [g.sticker.length, g.phrase.length, g.card.length], [10, 5, 3]);
+  const target = g.card.find((c) => c.id === "card_finished_target");
+  t("target card needs subject", U.cardNeedsSubject(target) && !U.cardNeedsSubject(g.card.find((c) => c.id === "card_did_homework")));
+  eq("picker caption with subject", U.pickerCaption(target, "English"), "I finished today's English target.");
+  eq("send body sticker", U.sendBody("f1", g.sticker[0]), { friendshipId: "f1", kind: "sticker", presetKey: "sticker_star" });
+  eq("send body subject card", U.sendBody("f1", target, "Chinese"), { friendshipId: "f1", kind: "card", presetKey: "card_finished_target", payload: { subject: "Chinese" } });
+  eq("waiting for parent label", U.statusLabel({ status: "pending_parent", direction: "incoming" }), "Waiting for your parent");
+  eq("accepted label", U.statusLabel({ status: "accepted" }), "Friends");
+  eq("friend id input is cleaned", U.cleanFriendIdInput("cq-ab cd!-12345678901"), "CQ-ABCD-1234");
+  eq("ago", [U.ago("2026-12-04T10:00:00Z", Date.parse("2026-12-04T10:00:20Z")), U.ago("2026-12-04T10:00:00Z", Date.parse("2026-12-04T10:05:00Z")), U.ago("2026-12-04T10:00:00Z", Date.parse("2026-12-04T13:00:00Z"))], ["now", "5m", "3h"]);
+  const stick = fs.readFileSync(path.join(root, "src/components/clewquest/Stickers.js"), "utf8");
+  t("every sticker in the catalog has art", C.CATALOG.filter((c) => c.kind === "sticker").every((c) => stick.includes(c.id + ":")));
+  t("stickers load no remote images", !/https?:\/\//.test(stick) && !/<image|<img/.test(stick));
+}
 
 // ---- Parent Friends tab helpers (MVP 5/N) ----
 {
@@ -382,7 +407,7 @@ const count = (db) => Object.fromEntries(Object.entries(db.T).map(([k, v]) => [k
 }
 
 // ---- No emoji / Korean in the new files ----
-for (const f of ["src/lib/studentFriends.js", "src/lib/parentFriendsUi.js", "src/components/ParentFriends.js", "src/lib/studentFriends.js", "src/lib/studentFriendsCatalog.js", "src/lib/studentFriendsServer.js", "src/lib/studentFriendsCards.js", "src/app/api/parent/friends/child-mailbox/route.js", "src/app/api/parent/friends/child-friends/route.js", "tools/student_friends_selftest.mjs", "supabase/migrations/20261212000000_student_friends_and_inbox.sql", "supabase/migrations/20261213000000_friends_moderation.sql", "src/lib/friendsModeration.js", "src/lib/friendsModerationServer.js", "src/app/admin/friend-reports/page.js", "src/app/api/admin/friend-reports/route.js", "src/app/api/admin/friend-reports/act/route.js", "src/app/api/admin/friend-reports/reinstate/route.js"]) {
+for (const f of ["src/lib/studentFriends.js", "src/lib/studentFriendsCatalog.js", "src/lib/studentFriendsServer.js", "src/lib/studentFriendsCards.js", "src/lib/parentFriendsUi.js", "src/components/ParentFriends.js", "src/app/api/parent/friends/child-mailbox/route.js", "src/app/api/parent/friends/child-friends/route.js", "tools/student_friends_selftest.mjs", "supabase/migrations/20261212000000_student_friends_and_inbox.sql", "supabase/migrations/20261213000000_friends_moderation.sql", "src/lib/friendsModeration.js", "src/lib/friendsModerationServer.js", "src/app/admin/friend-reports/page.js", "src/app/api/admin/friend-reports/route.js", "src/app/api/admin/friend-reports/act/route.js", "src/app/api/admin/friend-reports/reinstate/route.js", "src/lib/friendsUi.js", "src/components/clewquest/Stickers.js", "src/components/clewquest/FriendsScreen.js", "src/components/clewquest/FriendsButton.js"]) {
   const s = fs.readFileSync(path.join(root, f), "utf8");
   t(`${f}: no emoji / Korean`, !new RegExp("\\p{Extended_Pictographic}|\\uFE0F|[\\u1100-\\u11FF\\u3130-\\u318F\\uAC00-\\uD7AF]", "u").test(s));
 }

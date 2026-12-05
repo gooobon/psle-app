@@ -27,6 +27,7 @@ export async function GET() {
   const peers = await loadSettings(g.admin, friends.map((r) => otherOf(r, g.id))); if (!peers.ok) return dbErr(peers.error);
   const live = friends.filter((r) => { const p = peers.map.get(otherOf(r, g.id)); return p && p.enabled; });
   if (!live.length) return jok({ enabled: true, threads: [], notices });
+  const pm = await loadModeration(g.admin, live.map((r) => otherOf(r, g.id)));
   const ms = await g.admin.from("student_messages").select("*").in("friendship_id", live.map((r) => r.id)).or(visibleTo(g.id)).order("created_at", { ascending: false }).limit(500);
   if (ms.error) return dbErr(ms.error);
   const threads = live.map((r) => {
@@ -34,6 +35,7 @@ export async function GET() {
     const last = mine[0];
     return {
       ...peerView(r, g.id, peers.map.get(otherOf(r, g.id))),
+      frozen: !!r.frozen_at || (pm.ok && friendsBlocked(pm.map.get(otherOf(r, g.id)))),
       unread: mine.filter((m) => m.recipient_id === g.id && !m.read_at).length,
       last: last ? messageView(last, g.id, captionFor(last.kind, last.preset_key, last.payload)) : null,
     };

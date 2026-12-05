@@ -3,6 +3,7 @@ import { jerr, jok } from "@/lib/supabase/server";
 import { studentGuard, loadMySettings, loadSettings, loadFriendship, isMember, dbErr, otherOf } from "@/lib/studentFriendsServer";
 import { captionFor } from "@/lib/studentFriendsCatalog";
 import { messageView, peerView } from "@/lib/studentFriends";
+import { loadModeration, friendsBlocked } from "@/lib/friendsModeration";
 
 export const runtime = "nodejs";
 
@@ -17,6 +18,8 @@ export async function GET(request) {
   const peerId = otherOf(f.row, g.id);
   const ps = await loadSettings(g.admin, [peerId]); if (!ps.ok) return dbErr(ps.error);
   if (!ps.map.get(peerId) || !ps.map.get(peerId).enabled) return jerr("not found", 404);
+  const pm = await loadModeration(g.admin, [peerId]);
+  const suspended = pm.ok && friendsBlocked(pm.map.get(peerId));
   const ms = await g.admin.from("student_messages").select("*").eq("friendship_id", f.row.id)
     .or(`and(recipient_id.eq.${g.id},hidden_by_recipient_at.is.null),and(sender_id.eq.${g.id},hidden_by_sender_at.is.null)`)
     .order("created_at", { ascending: false }).limit(100);
@@ -28,5 +31,5 @@ export async function GET(request) {
     await g.admin.from("student_messages").update({ read_at: now }).in("id", unread).is("read_at", null);
     rows.forEach((m) => { if (unread.includes(m.id)) m.read_at = now; });
   }
-  return jok({ friendship: peerView(f.row, g.id, ps.map.get(peerId)), messages: rows.map((m) => messageView(m, g.id, captionFor(m.kind, m.preset_key, m.payload))) });
+  return jok({ friendship: { ...peerView(f.row, g.id, ps.map.get(peerId)), frozen: !!f.row.frozen_at || suspended }, messages: rows.map((m) => messageView(m, g.id, captionFor(m.kind, m.preset_key, m.payload))) });
 }
