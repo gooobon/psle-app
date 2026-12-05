@@ -366,8 +366,23 @@ const count = (db) => Object.fromEntries(Object.entries(db.T).map(([k, v]) => [k
   t("moderation sql: audit action list matches the engine", M.AUDIT_ACTIONS.every((a) => code.includes(`'${a}'`)));
 }
 
+
+// ---- Parent Friends tab helpers (MVP 5/N) ----
+{
+  const U = await import("../src/lib/parentFriendsUi.js");
+  t("tab needs all three", U.friendsTabAvailable({ serverAuth: true, friendsFlag: true, child: { serverId: "x" } }) && !U.friendsTabAvailable({ serverAuth: false, friendsFlag: true, child: { serverId: "x" } }) && !U.friendsTabAvailable({ serverAuth: true, friendsFlag: false, child: { serverId: "x" } }) && !U.friendsTabAvailable({ serverAuth: true, friendsFlag: true, child: {} }) && !U.friendsTabAvailable({ serverAuth: true, friendsFlag: true, child: null }));
+  const g = U.groupFriendships([{ id: "1", status: "pending_parent", needsApproval: true }, { id: "2", status: "accepted" }, { id: "3", status: "blocked", blockedByMe: true }, { id: "4", status: "blocked", blockedByMe: false }, { id: "5", status: "pending_student" }]);
+  eq("group sizes", [g.waiting.length, g.friends.length, g.blocked.length, g.pending.length], [1, 1, 1, 1]);
+  t("decline only on incoming", U.canDecline({ status: "pending_student", direction: "incoming" }) && !U.canDecline({ status: "pending_student", direction: "outgoing" }) && !U.canDecline({ status: "accepted", direction: "incoming" }));
+  t("pending label has direction", /Sent by your child/.test(U.pendingLabel({ status: "pending_student", direction: "outgoing" })) && /Received by your child/.test(U.pendingLabel({ status: "pending_parent", direction: "incoming" })));
+  eq("friendly 409", U.friendlyError("that is not possible now") !== "that is not possible now", true);
+  eq("merge dedupes", U.mergeMessages([{ id: "a" }], [{ id: "a" }, { id: "b" }]).map((m) => m.id), ["a", "b"]);
+  eq("bad date", U.shortDate("nope"), "");
+  t("dashboard wires the tab", /ParentFriends/.test(fs.readFileSync(path.join(root, "src/components/ParentDashboard.js"), "utf8")));
+}
+
 // ---- No emoji / Korean in the new files ----
-for (const f of ["src/lib/studentFriends.js", "src/lib/studentFriendsCatalog.js", "src/lib/studentFriendsServer.js", "src/lib/studentFriendsCards.js", "src/app/api/parent/friends/child-mailbox/route.js", "src/app/api/parent/friends/child-friends/route.js", "tools/student_friends_selftest.mjs", "supabase/migrations/20261212000000_student_friends_and_inbox.sql", "supabase/migrations/20261213000000_friends_moderation.sql", "src/lib/friendsModeration.js", "src/lib/friendsModerationServer.js", "src/app/admin/friend-reports/page.js", "src/app/api/admin/friend-reports/route.js", "src/app/api/admin/friend-reports/act/route.js", "src/app/api/admin/friend-reports/reinstate/route.js"]) {
+for (const f of ["src/lib/studentFriends.js", "src/lib/parentFriendsUi.js", "src/components/ParentFriends.js", "src/lib/studentFriends.js", "src/lib/studentFriendsCatalog.js", "src/lib/studentFriendsServer.js", "src/lib/studentFriendsCards.js", "src/app/api/parent/friends/child-mailbox/route.js", "src/app/api/parent/friends/child-friends/route.js", "tools/student_friends_selftest.mjs", "supabase/migrations/20261212000000_student_friends_and_inbox.sql", "supabase/migrations/20261213000000_friends_moderation.sql", "src/lib/friendsModeration.js", "src/lib/friendsModerationServer.js", "src/app/admin/friend-reports/page.js", "src/app/api/admin/friend-reports/route.js", "src/app/api/admin/friend-reports/act/route.js", "src/app/api/admin/friend-reports/reinstate/route.js"]) {
   const s = fs.readFileSync(path.join(root, f), "utf8");
   t(`${f}: no emoji / Korean`, !new RegExp("\\p{Extended_Pictographic}|\\uFE0F|[\\u1100-\\u11FF\\u3130-\\u318F\\uAC00-\\uD7AF]", "u").test(s));
 }
