@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Page, Card, Segmented, ErrorText, T, FONT, mainBtn, secondaryBtn, inputStyle, linkBtn } from "./Shell";
 import { Sticker } from "./Stickers";
 import { cqGet, cqPost } from "@/lib/clewquest/client";
-import { groupCatalog, cardNeedsSubject, pickerCaption, sendBody, statusLabel, cleanFriendIdInput, ago } from "@/lib/friendsUi";
+import { groupCatalog, cardNeedsSubject, pickerCaption, sendBody, statusLabel, cleanFriendIdInput, ago, pickerState } from "@/lib/friendsUi";
 
 const small = { ...secondaryBtn, width: "auto", height: 34, padding: "0 12px", fontSize: 14, borderRadius: 999 };
 const smallMain = { ...mainBtn(false), width: "auto", height: 34, padding: "0 14px", fontSize: 14, borderRadius: 999 };
@@ -120,12 +120,20 @@ function Thread({ thread, catalog, onBack, setToast, onChanged }) {
   const [msgs, setMsgs] = useState(null);
   const [err, setErr] = useState("");
   const [locked, setLocked] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const [tab, setTab] = useState("sticker");
   const [subject, setSubject] = useState("English");
   const [busy, setBusy] = useState(false);
   const [reporting, setReporting] = useState(null);
   const groups = groupCatalog(catalog);
-  const load = useCallback(async () => { const r = await cqGet("/api/student/inbox/thread?id=" + encodeURIComponent(thread.id)); if (r.ok) { setMsgs(r.messages); if (r.friendship && r.friendship.frozen) setLocked((cur) => cur || FROZEN_MSG); } else setErr(msg(r, "Could not open this chat.")); onChanged(); }, [thread.id, onChanged]);
+  const pState = pickerState({ loaded: msgs !== null, loadFailed, locked });
+  const load = useCallback(async () => {
+    const r = await cqGet("/api/student/inbox/thread?id=" + encodeURIComponent(thread.id));
+    if (r.ok) { setLoadFailed(false); setErr(""); setMsgs(r.messages); if (r.friendship && r.friendship.frozen) setLocked((cur) => cur || FROZEN_MSG); }
+    else { setLoadFailed(true); setErr(msg(r, "Could not open this chat.")); }
+    onChanged();
+  }, [thread.id, onChanged]);
+  const retry = () => { setErr(""); setLoadFailed(false); setMsgs(null); load(); };
   useEffect(() => { load(); }, [load]);
   async function send(entry) {
     setBusy(true); setErr("");
@@ -147,7 +155,7 @@ function Thread({ thread, catalog, onBack, setToast, onChanged }) {
         <b style={{ fontSize: 18 }}>{thread.friendName}</b>
       </div>
       <Card style={{ marginBottom: 10, minHeight: 120 }}>
-        {msgs === null && !err && <div style={{ color: T.muted }}>Loading...</div>}
+        {msgs === null && !loadFailed && <div style={{ color: T.muted }}>Loading...</div>}
         {msgs && msgs.length === 0 && <div style={{ color: T.muted }}>No messages yet. Send a sticker!</div>}
         {(msgs || []).map((m) => (
           <div key={m.id} data-testid="fr-msg" style={{ display: "flex", flexDirection: "column", alignItems: m.mine ? "flex-end" : "flex-start", marginBottom: 10 }}>
@@ -165,7 +173,10 @@ function Thread({ thread, catalog, onBack, setToast, onChanged }) {
         ))}
       </Card>
       <ErrorText testId="fr-thread-error">{err}</ErrorText>
-      {locked ? <div data-testid="fr-locked" role="status" style={{ background: "#FBF1D6", borderRadius: 14, padding: "12px 14px", fontWeight: 700 }}>{locked}</div> : (
+      {pState === "locked" && <div data-testid="fr-locked" role="status" style={{ background: "#FBF1D6", borderRadius: 14, padding: "12px 14px", fontWeight: 700 }}>{locked}</div>}
+      {pState === "loading" && <div data-testid="fr-picker-loading" role="status" style={{ color: T.muted, padding: "12px 14px" }}>Checking this chat...</div>}
+      {pState === "load_error" && <button type="button" data-testid="fr-thread-retry" onClick={retry} style={small}>Try again</button>}
+      {pState === "open" && (
         <Card testId="fr-picker">
           <Segmented testId="fr-picker-tabs" value={tab} onChange={setTab} options={[["sticker", "Stickers"], ["phrase", "Phrases"], ["card", "Study cards"]]} />
           <div style={{ marginTop: 10, display: "flex", flexWrap: "wrap", gap: 8 }}>

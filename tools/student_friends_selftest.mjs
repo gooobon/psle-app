@@ -387,6 +387,12 @@ const count = (db) => Object.fromEntries(Object.entries(db.T).map(([k, v]) => [k
   eq("accepted label", U.statusLabel({ status: "accepted" }), "Friends");
   eq("friend id input is cleaned", U.cleanFriendIdInput("cq-ab cd!-12345678901"), "CQ-ABCD-1234");
   eq("ago", [U.ago("2026-12-04T10:00:00Z", Date.parse("2026-12-04T10:00:20Z")), U.ago("2026-12-04T10:00:00Z", Date.parse("2026-12-04T10:05:00Z")), U.ago("2026-12-04T10:00:00Z", Date.parse("2026-12-04T13:00:00Z"))], ["now", "5m", "3h"]);
+  eq("picker: loading hides it", U.pickerState({ loaded: false, loadFailed: false, locked: "" }), "loading");
+  eq("picker: frozen shows lock only", U.pickerState({ loaded: true, loadFailed: false, locked: "x" }), "locked");
+  eq("picker: lock wins while loading", U.pickerState({ loaded: false, loadFailed: false, locked: "x" }), "locked");
+  eq("picker: not frozen opens", U.pickerState({ loaded: true, loadFailed: false, locked: "" }), "open");
+  eq("picker: load failure hides it", U.pickerState({ loaded: false, loadFailed: true, locked: "" }), "load_error");
+  eq("picker: failed reload after load still hides it", U.pickerState({ loaded: true, loadFailed: true, locked: "" }), "load_error");
   const stick = fs.readFileSync(path.join(root, "src/components/clewquest/Stickers.js"), "utf8");
   t("every sticker in the catalog has art", C.CATALOG.filter((c) => c.kind === "sticker").every((c) => stick.includes(c.id + ":")));
   t("stickers load no remote images", !/https?:\/\//.test(stick) && !/<image|<img/.test(stick));

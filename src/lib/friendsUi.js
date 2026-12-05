@@ -50,3 +50,13 @@ export function ago(iso, now = Date.now()) {
   const s = Math.max(0, Math.round((now - t) / 1000));
   if (s < 60) return "now"; if (s < 3600) return Math.floor(s / 60) + "m"; if (s < 86400) return Math.floor(s / 3600) + "h"; return Math.floor(s / 86400) + "d";
 }
+
+// Whether the send picker may be shown for a thread. The frozen state is only known once the thread fetch succeeds,
+// so until then (and after a failed fetch) the picker must not be offered. A lock always wins.
+// Returns "locked" | "loading" | "load_error" | "open".
+export function pickerState({ loaded, loadFailed, locked }) {
+  if (locked) return "locked";
+  if (loadFailed) return "load_error";
+  if (!loaded) return "loading";
+  return "open";
+}
