@@ -42,13 +42,18 @@ export async function readTotals(admin, userId) {
   if (error) return { error: error.message };
   return { totals: totalsBySubject((data || []).map((r) => ({ subject: r.subject, amount: Number(r.thread) || 0 }))) };
 }
-export async function syncStage(admin, userId, total) {
+export function readStageRow(admin, userId) {
+  return admin.from("clewquest_stage_state").select("stage,stage_reached_at").eq("user_id", userId).maybeSingle();
+}
+// preloaded (optional): the { data } of readStageRow, fetched in parallel by the caller. Writes only when the stage increases.
+export async function syncStage(admin, userId, total, preloaded) {
   const stage = stageFromTotal(total);
-  const { data: cur } = await admin.from("clewquest_stage_state").select("stage,stage_reached_at").eq("user_id", userId).maybeSingle();
+  const { data: cur } = preloaded || (await readStageRow(admin, userId));
   const prev = (cur && cur.stage) || 1;
   const reached = { ...((cur && cur.stage_reached_at) || {}) };
   const top = Math.max(prev, stage);
   for (let s = prev + 1; s <= top; s++) reached[String(s)] = new Date().toISOString();
+  if (top <= prev) return { stage: top, leveledUp: false };
   await admin.from("clewquest_stage_state").upsert({ user_id: userId, stage: top, stage_reached_at: reached }, { onConflict: "user_id" });
   return { stage: top, leveledUp: top > prev };
 }

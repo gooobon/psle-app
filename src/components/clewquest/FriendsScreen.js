@@ -4,7 +4,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Page, Card, Segmented, ErrorText, T, FONT, mainBtn, secondaryBtn, inputStyle, linkBtn } from "./Shell";
 import { Sticker } from "./Stickers";
-import { cqGet, cqPost } from "@/lib/clewquest/client";
+import { cqGet, cqPost, takePrefetchedInbox } from "@/lib/clewquest/client";
 import { groupCatalog, cardNeedsSubject, pickerCaption, sendBody, statusLabel, cleanFriendIdInput, ago, pickerState } from "@/lib/friendsUi";
 
 const small = { ...secondaryBtn, width: "auto", height: 34, padding: "0 12px", fontSize: 14, borderRadius: 999 };
@@ -119,7 +119,7 @@ const FROZEN_MSG = "This chat is paused while your report is checked.";
 function Thread({ thread, catalog, onBack, setToast, onChanged }) {
   const [msgs, setMsgs] = useState(null);
   const [err, setErr] = useState("");
-  const [locked, setLocked] = useState("");
+  const [locked, setLocked] = useState(thread.frozen ? FROZEN_MSG : ""); // the mailbox already says frozen: render it locked at once, no picker flash
   const [loadFailed, setLoadFailed] = useState(false);
   const [tab, setTab] = useState("sticker");
   const [subject, setSubject] = useState("English");
@@ -155,7 +155,7 @@ function Thread({ thread, catalog, onBack, setToast, onChanged }) {
         <b style={{ fontSize: 18 }}>{thread.friendName}</b>
       </div>
       <Card style={{ marginBottom: 10, minHeight: 120 }}>
-        {msgs === null && !loadFailed && <div style={{ color: T.muted }}>Loading...</div>}
+        {msgs === null && !loadFailed && <div data-testid="fr-thread-skeleton" aria-busy="true" style={{ display: "grid", gap: 8 }}>{[70, 45, 60].map((w, k) => <div key={k} style={{ height: 16, width: w + "%", borderRadius: 8, background: T.border }} />)}</div>}
         {msgs && msgs.length === 0 && <div style={{ color: T.muted }}>No messages yet. Send a sticker!</div>}
         {(msgs || []).map((m) => (
           <div key={m.id} data-testid="fr-msg" style={{ display: "flex", flexDirection: "column", alignItems: m.mine ? "flex-end" : "flex-start", marginBottom: 10 }}>
@@ -219,7 +219,9 @@ export default function FriendsScreen({ onBack, onBadgeChange }) {
   const [toast, setToastState] = useState(null);
   const setToast = (t) => { setToastState(t); setTimeout(() => setToastState(null), 2200); };
   const reload = useCallback(async () => {
-    const [f, i] = await Promise.all([cqGet("/api/student/friends"), cqGet("/api/student/inbox")]);
+    const pre = takePrefetchedInbox(); // warmed by the island; used only when ok, otherwise a fresh read
+    const [f, i0] = await Promise.all([cqGet("/api/student/friends"), pre ? pre.catch(() => null) : null]);
+    const i = i0 && i0.ok ? i0 : await cqGet("/api/student/inbox");
     if (!f.ok) { setFailed(msg(f, "Could not load Friends. Please try again.")); return; }
     setFailed(""); setData(f);
     setInbox(i.ok ? i : { threads: [], notices: [] });
@@ -227,7 +229,7 @@ export default function FriendsScreen({ onBack, onBadgeChange }) {
   }, [onBadgeChange]);
   useEffect(() => { reload(); }, [reload]); // fetched once when the screen opens; no polling
   if (failed) return <Page testId="cq-friends"><div style={{ padding: 18 }}><button type="button" data-testid="fr-back" onClick={onBack} style={{ ...linkBtn, color: T.primary }}>Back</button><ErrorText testId="fr-load-error">{failed}</ErrorText><button type="button" onClick={reload} style={small}>Try again</button></div></Page>;
-  if (!data) return <Page testId="cq-friends"><div role="status" style={{ padding: 18, color: T.muted }}>Loading...</div></Page>;
+  if (!data) return <Page testId="cq-friends"><div role="status" aria-busy="true" aria-label="Loading Friends" style={{ padding: 18, display: "grid", gap: 10 }}>{[80, 55, 70].map((w, k) => <div key={k} style={{ height: 18, width: w + "%", borderRadius: 8, background: T.border }} />)}</div></Page>;
   if (!data.enabled) return <OffState onBack={onBack} notices={inbox.notices} />;
   return (
     <Page testId="cq-friends">
