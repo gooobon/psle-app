@@ -23,7 +23,7 @@ import { addUnknown as zhAddUnknown, getSessionUnknown as zhGetSessionUnknown, c
 import { detectPageGuesses } from "@/lib/antiGuess";
 import { createActiveTimer, bindVisibility, combineGuess, attemptFields } from "@/lib/answerTiming";
 const AF = (first, retry, retried, options) => attemptFields(first, retry, retried, options); // #128/#177: answerText + attemptNo, no longer behind the answer-timing flag
-import { reportPracticeSession } from "@/lib/serverClient";
+import { reportPracticeSession, queueAttempts, flushAttempts, trialToAttemptItems, attemptSendable } from "@/lib/serverClient";
 
 // Function words never worth pushing into the review gate (too common to be a
 // "word the student didn't know"). Tapping them still shows the popup; they are
@@ -463,7 +463,7 @@ function ExplanationBox({ correct, answer, explanation, tip }) {
 // 
 //  MCQ PAGE - Grammar MCQ / Vocab MCQ
 // 
-function MCQPage({ items, pageIdx, totalPages, globalQStart, sectionLabel, marks, instructions, onPageDone, onAnswered, reviewMode, reviewResults, isZh }) {
+function MCQPage({ items, pageIdx, totalPages, globalQStart, sectionLabel, marks, instructions, onPageDone, onAnswered, onAttempts, reviewMode, reviewResults, isZh }) {
   const _rev = reviewMode ? Object.fromEntries((reviewResults || []).map(r => [r.id, r.userAnswer])) : null;
   const [answers, setAnswers] = useState(_rev || {});
   const [retryAnswers, setRetryAnswers] = useState({});
@@ -476,6 +476,10 @@ function MCQPage({ items, pageIdx, totalPages, globalQStart, sectionLabel, marks
   const [flaggedIds, setFlaggedIds] = useState(null); // P5: fast-guess ids (Set)
   const timerRef = useRef(null), elapsedRef = useRef({}); // #128: active ms per item (tab-hidden and >60 s idle excluded)
   useEffect(() => { if (reviewMode) return undefined; timerRef.current = createActiveTimer(); return bindVisibility(timerRef.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // #182: in-session retry time = active time from when the retry box is shown (page submitted) to the Check press.
+  const retryBaseRef = useRef(null), retryElapsedRef = useRef({});
+  // #182: send first answers when the page is submitted and each retry when it is checked (idempotent; see serverClient.queueAttempts).
+  useEffect(() => { if (!reviewMode && submitted && onAttempts) onAttempts(buildResults()); }, [submitted, retried]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function handleSelect(id, i) {
     if (submitted) return;
@@ -492,6 +496,7 @@ function MCQPage({ items, pageIdx, totalPages, globalQStart, sectionLabel, marks
   function handleRetry(q) {
     const chosen = retryAnswers[q.id];
     if (chosen === undefined) return;
+    if (timerRef.current && retryBaseRef.current != null) retryElapsedRef.current[q.id] = Math.max(0, timerRef.current.totals().activeMs - retryBaseRef.current);
     setRetried(r => ({ ...r, [q.id]: true }));
     setRetriedCorrect(r => ({ ...r, [q.id]: chosen === q.answer }));
     setShowExplanation(e => ({ ...e, [q.id]: true }));
@@ -499,6 +504,7 @@ function MCQPage({ items, pageIdx, totalPages, globalQStart, sectionLabel, marks
 
   function handleSubmit() {
     if (submitted || !allAnswered) return; // STEP3C_SUBMIT_GUARD
+    if (timerRef.current) { timerRef.current.lap(); retryBaseRef.current = timerRef.current.totals().activeMs; } // retry clock starts now (the hint is revealed)
     setSubmitted(true);
     const auto = {};
     items.forEach(q => { if (answers[q.id] === q.answer) auto[q.id] = true; });
@@ -513,9 +519,10 @@ function MCQPage({ items, pageIdx, totalPages, globalQStart, sectionLabel, marks
     }
   }
 
-  function handleFinishPage() {
+  function handleFinishPage() { onPageDone(buildResults(), true); } // Save results first, then trigger page advance
+  function buildResults() {
     const t = Date.now() - startRef.current;
-    const results = items.map(q => ({
+    return items.map(q => ({
       id: q.id, topic: q.topic, sectionType: q.topic, userAnswer: answers[q.id],
       skill: q.skill, trapType: q.explain && q.explain.trapType,
       correct: answers[q.id] === q.answer,
@@ -525,10 +532,9 @@ function MCQPage({ items, pageIdx, totalPages, globalQStart, sectionLabel, marks
       solvedAfterHint: answers[q.id] !== q.answer && retriedCorrect[q.id],
       attempts: answers[q.id] === q.answer ? 1 : retried[q.id] ? 2 : 1,
       retryAnswer: answers[q.id] !== q.answer && retried[q.id] ? retryAnswers[q.id] : undefined, // additive: the answer chosen after the hint (not used for scoring)
+      ...(answers[q.id] !== q.answer && retried[q.id] && retryElapsedRef.current[q.id] != null ? { retryElapsedMs: retryElapsedRef.current[q.id], retryTimingSource: 'item' } : {}),
       timeTaken: Math.round(t / items.length),
     }));
-    // Save results first, then trigger page advance
-    onPageDone(results, true);
   }
 
   const allAnswered = items.every(q => answers[q.id] !== undefined);
@@ -708,7 +714,7 @@ function MCQPage({ items, pageIdx, totalPages, globalQStart, sectionLabel, marks
 }
 
 
-function ClozePage({ set, sectionLabel, marks, onPageDone, onAnswered, reviewMode, reviewResults, isZh }) {
+function ClozePage({ set, sectionLabel, marks, onPageDone, onAnswered, onAttempts, reviewMode, reviewResults, isZh }) {
   const cmp = (a, b) => normTyped(a) === normTyped(b);
   const blanks = set.blanks || [];
   const wordBank = set.wordBank || [];
@@ -720,6 +726,9 @@ function ClozePage({ set, sectionLabel, marks, onPageDone, onAnswered, reviewMod
   const [retriedCorrect, setRetriedCorrect] = useState({});
   const [showExplanation, setShowExplanation] = useState(reviewMode ? Object.fromEntries(blanks.map(b => [b.num, true])) : {});
   const startRef = useRef(Date.now());
+  const timerRef = useRef(null), retryBaseRef = useRef(null), retryElapsedRef = useRef({}); // #182: retry time (active time since the page was submitted)
+  useEffect(() => { if (reviewMode) return undefined; timerRef.current = createActiveTimer(); return bindVisibility(timerRef.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!reviewMode && submitted && onAttempts) onAttempts(buildResults()); }, [submitted, retried]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const hasBrackets = (set.passage || "").includes(" / ") || (set.passage || "").includes("[ ");
   const hasWordBank = wordBank.length > 0;
@@ -735,20 +744,23 @@ function ClozePage({ set, sectionLabel, marks, onPageDone, onAnswered, reviewMod
   function handleRetry(b) {
     const chosen = retryAnswers[b.num];
     if (chosen === undefined) return;
+    if (timerRef.current && retryBaseRef.current != null) retryElapsedRef.current[b.num] = Math.max(0, timerRef.current.totals().activeMs - retryBaseRef.current);
     setRetried(r => ({ ...r, [b.num]: true }));
     setRetriedCorrect(r => ({ ...r, [b.num]: cmp(chosen, b.answer) }));
     setShowExplanation(e => ({ ...e, [b.num]: true }));
   }
   function handleSubmit() {
     if (submitted || !allAnswered) return; // STEP3C_SUBMIT_GUARD
+    if (timerRef.current) { retryBaseRef.current = timerRef.current.totals().activeMs; }
     setSubmitted(true);
     const auto = {};
     blanks.forEach(b => { if (cmp(answers[b.num], b.answer)) auto[b.num] = true; });
     setShowExplanation(auto);
   }
-  function handleFinishPage() {
+  function handleFinishPage() { onPageDone(buildResults(), true); }
+  function buildResults() {
     const t = Date.now() - startRef.current;
-    const results = blanks.map(b => ({
+    return blanks.map(b => ({
       id: set.id + "_" + b.num, topic: "GrammarCloze", sectionType: "GrammarCloze", userAnswer: answers[b.num],
       skill: b.skill, trapType: b.explain && b.explain.trapType,
       correct: cmp(answers[b.num], b.answer),
@@ -756,9 +768,9 @@ function ClozePage({ set, sectionLabel, marks, onPageDone, onAnswered, reviewMod
       attempts: cmp(answers[b.num], b.answer) ? 1 : (retried[b.num] ? 2 : 1),
       ...(reviewMode ? {} : AF(answers[b.num], retryAnswers[b.num], !cmp(answers[b.num], b.answer) && retried[b.num])),
       retryAnswer: !cmp(answers[b.num], b.answer) && retried[b.num] ? retryAnswers[b.num] : undefined, // additive: the answer chosen after the hint (not used for scoring)
+      ...(!cmp(answers[b.num], b.answer) && retried[b.num] && retryElapsedRef.current[b.num] != null ? { retryElapsedMs: retryElapsedRef.current[b.num], retryTimingSource: 'item' } : {}),
       timeTaken: Math.round(t / Math.max(blanks.length, 1)),
     }));
-    onPageDone(results, true);
   }
 
   const allAnswered = blanks.every(b => answers[b.num] !== undefined);
@@ -1108,7 +1120,7 @@ function ClozePage({ set, sectionLabel, marks, onPageDone, onAnswered, reviewMod
 }
 
 
-function EditingPage({ set, sectionLabel, marks, onPageDone, reviewMode, reviewResults, isZh }) {
+function EditingPage({ set, sectionLabel, marks, onPageDone, onAttempts, reviewMode, reviewResults, isZh }) {
   const _rev = reviewMode ? Object.fromEntries((reviewResults || []).map(r => [r.id, r.userAnswer])) : null;
   const items = set.items || [];
   const [answers, setAnswers] = useState(_rev || {});
@@ -1116,28 +1128,35 @@ function EditingPage({ set, sectionLabel, marks, onPageDone, reviewMode, reviewR
   const [submitted, setSubmitted] = useState(!!reviewMode);
   const [retried, setRetried] = useState({});
   const startRef = useRef(Date.now());
+  const timerRef = useRef(null), retryBaseRef = useRef(null), retryElapsedRef = useRef({}); // #182: retry time
+  useEffect(() => { if (reviewMode) return undefined; timerRef.current = createActiveTimer(); return bindVisibility(timerRef.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!reviewMode && submitted && onAttempts) onAttempts(buildResults()); }, [submitted, retried]); // eslint-disable-line react-hooks/exhaustive-deps
   const allAnswered = items.every(it => String(answers[it.id] ?? '').trim().length > 0); // STEP3C_SUBMIT_GUARD
 
   function handleSubmit() {
     if (submitted || !allAnswered) return; // STEP3C_SUBMIT_GUARD
+    if (timerRef.current) retryBaseRef.current = timerRef.current.totals().activeMs;
     setSubmitted(true);
   }
 
   function handleRetry(item) {
     const typed = (retryAnswers[item.id] || '').trim();
     if (!typed) return;
+    if (timerRef.current && retryBaseRef.current != null) retryElapsedRef.current[item.id] = Math.max(0, timerRef.current.totals().activeMs - retryBaseRef.current);
     setRetried(r => ({ ...r, [item.id]: typed }));
   }
 
-  function handleFinish() {
+  function handleFinish() { onPageDone(buildResults(), true); }
+  function buildResults() {
     const t = Date.now() - startRef.current;
-    const results = items.map(item => ({
+    return items.map(item => ({
       id: item.id, topic: "Editing", sectionType: "Editing", userAnswer: answers[item.id],
       correct: normTyped(answers[item.id]) === normTyped(item.answer),
       ...(reviewMode ? {} : AF(answers[item.id], retryAnswers[item.id], normTyped(answers[item.id]) !== normTyped(item.answer) && retried[item.id])),
+      ...(normTyped(answers[item.id]) !== normTyped(item.answer) && retried[item.id] && retryElapsedRef.current[item.id] != null ? { retryElapsedMs: retryElapsedRef.current[item.id], retryTimingSource: 'item' } : {}),
+      ...(normTyped(answers[item.id]) !== normTyped(item.answer) && retried[item.id] ? { retryAnswer: retried[item.id] } : {}), // additive (#182): the retry answer, so it reaches the attempt log
       timeTaken: Math.round(t / items.length),
     }));
-    onPageDone(results, true);
   }
 
   const score = submitted ? items.filter(item =>
@@ -2696,7 +2715,7 @@ function MatchPage({ set, sectionLabel, marks, onPageDone, reviewMode, reviewRes
   );
 }
 
-export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singleSection, onFinish, onBack, reviewMode, reviewResults, onSectionDone, completedTypes, sessionMode }) {
+export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singleSection, onFinish, onBack, reviewMode, reviewResults, onSectionDone, completedTypes, sessionMode, attemptMeta }) {
   const _completed = completedTypes || [];
   const isZh = Array.isArray(plan) && plan.some(s => ZH_TYPES.has(s.type));
   const isMcqSection = (t) => t === "GrammarMCQ" || t === "VocabMCQ" || ZH_MCQ_TYPES.has(t);
@@ -2715,6 +2734,23 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
   const logRef = useRef({ id: null, timer: null, stats: null });
   const subjectOf = isZh ? "Chinese" : "English", modeOf = sessionMode || (isMockExam ? "mock" : "exam");
   const setKeyOf = (plan && plan[0] && (plan[0].setId || (plan[0].items && plan[0].items[0] && plan[0].items[0].id))) || "";
+  // #182: incremental upload. attemptMeta = { userId, grade, subject, mode, setId, sessionNum } (same values the finish step records trials with,
+  // so every send of one attempt has the same idem key). Pages call this on submit / retry; handlePageDone calls it again (idempotent).
+  const emitAttempts = (results) => {
+    const L = logRef.current, M = attemptMeta;
+    if (reviewMode || !M || !M.userId || !L.id || !results) return;
+    const now = Date.now(), items = [];
+    // Formats without per-item time get the page share (same rule as handlePageDone), measured since the last page lap.
+    const share = L.timer ? Math.round(Math.max(0, L.timer.totals().activeMs - (L.base || 0)) / Math.max(1, results.length)) : null;
+    for (const r of results) {
+      if (!r || r.scored === false || !r.id) continue;
+      const x = { ...r, itemId: r.id, mode: M.mode, setId: M.setId, sessionNum: M.sessionNum, sessionId: L.id, ts: now, ...(r.elapsedMs == null && share != null ? { elapsedMs: share, timingSource: 'page_share' } : {}) };
+      if (!attemptSendable(x)) continue;
+      items.push(...trialToAttemptItems(x, M.grade, M.subject));
+    }
+    if (items.length) queueAttempts(M.userId, items).catch(() => {});
+  };
+  const flushNow = (keepalive) => { const M = attemptMeta; if (M && M.userId && !reviewMode) flushAttempts(M.userId, keepalive).catch(() => {}); };
   const endLog = () => {
     const L = logRef.current;
     if (!L.id || L.ended) return;
@@ -2730,9 +2766,13 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
     const detach = bindVisibility(timer);
     reportPracticeSession({ id, subject: subjectOf, mode: modeOf, setKey: String(setKeyOf), startedAt: new Date().toISOString() });
     // pagehide: a closed tab still ends the row (keepalive request). The row is written again on a normal finish, which just overwrites the end fields.
-    const onHide = () => { const L = logRef.current; if (L.id && !L.ended) reportPracticeSession(endPayload(L), true); };
+    const onHide = () => { const L = logRef.current; if (L.id && !L.ended) reportPracticeSession(endPayload(L), true); flushNow(true); };
+    const onVis = () => { if (document.visibilityState === "hidden") flushNow(true); };
     window.addEventListener("pagehide", onHide);
-    return () => { window.removeEventListener("pagehide", onHide); detach(); endLog(); }; // closes the row on finish or when the student leaves
+    document.addEventListener("visibilitychange", onVis);
+    // #182: heartbeat while the tab is visible, so a killed tab / lost network shows up as abandoned (last_seen_at) instead of "in progress".
+    const beat = setInterval(() => { const L = logRef.current; if (L.id && !L.ended && document.visibilityState === "visible") reportPracticeSession({ id: L.id }); }, 60000);
+    return () => { window.removeEventListener("pagehide", onHide); document.removeEventListener("visibilitychange", onVis); clearInterval(beat); detach(); endLog(); flushNow(false); }; // closes the row on finish or when the student leaves
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // NOTE: the P4 review gate is NOT shown here. A Chinese "problem set" is
@@ -2770,12 +2810,14 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
       // score per section and trials carry the right sectionType.
       const L = logRef.current;
       const lap = L.timer ? L.timer.lap().activeMs : 0; // page-level time: per-item fallback for non-MCQ formats
+      if (L.timer) L.base = L.timer.totals().activeMs; // #182: next page's share is measured from here
       const tagged = results.map(r => {
         let x = (r && r.sectionType !== sectionType) ? { ...r, sectionType, topic: sectionType } : r;
         if (L.id && x) x = { ...x, sessionId: L.id, ...(x.elapsedMs == null ? { elapsedMs: Math.round(lap / Math.max(1, results.length)), timingSource: 'page_share' } : {}) };
         return x;
       });
       if (L.id) { const st = L.stats || (L.stats = { n: 0, ft: 0, g: 0 }); tagged.forEach(x => { if (!x || x.scored === false) return; st.n++; if (x.correct && !x.guessed && !x.solvedAfterHint) st.ft++; if (x.guessed) st.g++; }); }
+      emitAttempts(tagged); // #182: backstop for formats without their own page hook (comprehension, sequence ...); idempotent
       latestResults = [...pageResults, ...tagged];
       setPageResults(latestResults);
     }
@@ -2877,9 +2919,9 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
         <div role="dialog" aria-modal="true" aria-labelledby="leave-title" style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(15,23,42,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
           <div style={{ background: "#fff", borderRadius: 14, padding: 20, maxWidth: 340, width: "100%", fontFamily: EXAM_BODY }}>
             <div id="leave-title" style={{ fontWeight: 700, fontSize: 18, marginBottom: 6 }}>Leave this set?</div>
-            <div style={{ color: "#475569", marginBottom: 16 }}>Your answers so far are saved.</div>
+            <div style={{ color: "#475569", marginBottom: 16 }}>Pages you already submitted are saved to your learning record. Your place in this set is not saved, so you will start it again.</div>
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
-              <button onClick={() => { setConfirmLeave(false); onBack && onBack(); }} style={{ background: "#fff", border: "1px solid #94a3b8", borderRadius: 8, padding: "8px 14px", cursor: "pointer" }}>Leave</button>
+              <button onClick={() => { setConfirmLeave(false); flushNow(false); onBack && onBack(); }} style={{ background: "#fff", border: "1px solid #94a3b8", borderRadius: 8, padding: "8px 14px", cursor: "pointer" }}>Leave</button>
               <button autoFocus onClick={() => setConfirmLeave(false)} style={{ background: "#1e3a6e", color: "#fff", border: "1px solid #1e3a6e", borderRadius: 8, padding: "8px 14px", fontWeight: 700, cursor: "pointer" }}>Keep going</button>
             </div>
           </div>
@@ -2893,7 +2935,7 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
 
       {/* Section content */}
       {isMcqSection(sectionType) && mcqPages[pageIdx] && (
-        <MCQPage reviewMode={reviewMode} reviewResults={reviewResults} isZh={isZh}
+        <MCQPage onAttempts={emitAttempts} reviewMode={reviewMode} reviewResults={reviewResults} isZh={isZh}
           key={`${secIdx}_${pageIdx}`}
           items={mcqPages[pageIdx]}
           pageIdx={pageIdx}
@@ -2914,7 +2956,7 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
       )}
 
       {(sectionType === "GrammarCloze" || sectionType === "VocabCloze" || sectionType === "PassageCloze") && (
-        <ClozePage reviewMode={reviewMode} reviewResults={reviewResults} isZh={isZh}
+        <ClozePage onAttempts={emitAttempts} reviewMode={reviewMode} reviewResults={reviewResults} isZh={isZh}
           key={secIdx}
           set={(section.items || [])[0] || {}}
           sectionLabel={sectionLabel}
@@ -2935,7 +2977,7 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
       )}
 
       {sectionType === "Editing" && (
-        <EditingPage reviewMode={reviewMode} reviewResults={reviewResults} isZh={isZh}
+        <EditingPage onAttempts={emitAttempts} reviewMode={reviewMode} reviewResults={reviewResults} isZh={isZh}
           key={secIdx}
           set={(section.items || [])[0] || {}}
           sectionLabel={sectionLabel}

@@ -18,10 +18,12 @@ export async function GET(request) {
   const child = u.searchParams.get("child") || "", subject = u.searchParams.get("subject") || "English";
   if (!UUID.test(child) || !LEARNING_SUBJECTS.includes(subject)) return jerr("bad request", 400);
   const sb = await sessionClient();
-  const [s, a] = await Promise.all([
-    sb.from("practice_sessions").select("id,mode,started_at,ended_at,active_ms,idle_ms,item_count").eq("student_id", child).eq("subject", subject).order("started_at", { ascending: false }).limit(30),
+  const sel = (cols) => sb.from("practice_sessions").select(cols).eq("student_id", child).eq("subject", subject).order("started_at", { ascending: false }).limit(30);
+  const [s0, a] = await Promise.all([
+    sel("id,mode,started_at,ended_at,active_ms,idle_ms,item_count,last_seen_at"),
     sb.from("question_attempts").select("is_first_attempt,correct").eq("student_id", child).eq("subject", subject).eq("is_first_attempt", true).limit(10000),
   ]);
+  const s = s0.error ? await sel("id,mode,started_at,ended_at,active_ms,idle_ms,item_count") : s0; // last_seen_at not applied yet: read without it (read-only, no write)
   return jok({
     sessions: s.error ? [] : (s.data || []).map((r) => sessionRowView(r)), sessionsAvailable: !s.error,
     firstAttempt: a.error ? { total: 0, correct: 0, pct: null } : firstAttemptStats(a.data || []), available: !a.error,

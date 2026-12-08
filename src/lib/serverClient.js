@@ -245,26 +245,80 @@ export function reportPracticeSession(payload, keepalive) {
   } catch {}
 }
 
-// ── Attempt log sync (issue #177). Copies every graded answer (incl. the in-session retry and round-review re-solves) to the
+// ── Attempt log sync (issue #177, #182). Copies every graded answer (incl. the in-session retry and round-review re-solves) to the
 // append-only server log. Own marker; never modifies or clears local data. The server grades; it never trusts client correctness. ──
 const AT_MARKER = "genius_attempts_sync_v1";
 const AT_MODES = ["exam", "mock", "drill", "homework", "review"];
 const atBusy = {};
+
+// A trial / page result can be graded by the server when it has a plain answer, a sequence order (#182) or a reason text.
+const hasVal = (v) => (Array.isArray(v) ? v.some((e) => e !== undefined && e !== null && e !== "") : v !== undefined && v !== null && v !== "");
+export function attemptSendable(x) {
+  return !!x && x.itemId != null && (hasVal(x.userAnswer) || hasVal(x.userAnswerSeq) || hasVal(x.userAnswerReason));
+}
+// One trial or page result => up to two attempt items (attempt 1 = first answer, attempt 2 = in-session retry).
+// The same input always yields the same idem key on the server (subject | item | mode | setId | session | attemptNo).
+export function trialToAttemptItems(x, grade, subject) {
+  const base = { itemId: String(x.itemId), mode: x.mode, setId: x.setId || undefined, sessionNum: x.sessionNum, sessionId: x.sessionId, ts: x.ts, grade, subject };
+  const items = [{ ...base, answer: x.userAnswer, answerSeq: x.userAnswerSeq, answerReason: x.userAnswerReason, attemptNo: 1, antiGuess: !!x.guessed, answerText: x.attemptNo === 1 ? x.answerText : undefined, ...(typeof x.elapsedMs === "number" ? { elapsedMs: x.elapsedMs, timingSource: x.timingSource } : {}) }];
+  if (x.retryAnswer !== undefined && x.retryAnswer !== null) items.push({ ...base, answer: x.retryAnswer, attemptNo: 2, answerText: x.attemptNo >= 2 ? x.answerText : undefined, ...(typeof x.retryElapsedMs === "number" ? { elapsedMs: x.retryElapsedMs, timingSource: x.retryTimingSource || "item" } : {}) });
+  return items;
+}
+
+// Pending queue (#182): additive key. Items wait here until the server accepts them; a failed send is retried on the next flush.
+const PQ_KEY = "genius_attempts_pending_v1", PQ_MAX = 600;
+const pqSent = new Set(); // keys the server already accepted in this tab (skips needless resends; the server is idempotent anyway)
+let pqBusy = false;
+export const attemptKey = (it) => [it.subject, it.itemId, it.mode, it.setId || "", it.sessionId || "", it.attemptNo].join("|");
+const pqRead = () => { const a = lsJson(PQ_KEY, []); return Array.isArray(a) ? a : []; };
+const pqWrite = (a) => { try { localStorage.setItem(PQ_KEY, JSON.stringify(a.slice(-PQ_MAX))); } catch {} };
+export function queueAttempts(userId, items) {
+  if (!_SA || !_LD || !UUID_RE.test(String(userId || "")) || !items || !items.length) return Promise.resolve({ skipped: true });
+  const q = pqRead(), have = new Set(q.map((e) => e.k));
+  for (const it of items) {
+    const k = attemptKey(it);
+    if (pqSent.has(k) || have.has(k)) continue;
+    have.add(k); q.push({ u: userId, k, it });
+  }
+  pqWrite(q);
+  return flushAttempts(userId);
+}
+export async function flushAttempts(userId, keepalive) {
+  if (!_SA || !_LD || !UUID_RE.test(String(userId || ""))) return { skipped: true };
+  if (pqBusy && !keepalive) return { skipped: true };
+  const mine = pqRead().filter((e) => e && e.u === userId && e.it);
+  if (!mine.length) return { skipped: true };
+  pqBusy = true;
+  try {
+    const step = keepalive ? 60 : 300;
+    for (let i = 0; i < mine.length; i += step) {
+      const chunk = mine.slice(i, i + step), body = { items: chunk.map((e) => e.it) };
+      let ok = false;
+      if (keepalive && typeof fetch === "function") {
+        try { ok = true; fetch("/api/learning/attempts", { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {}); } catch { ok = false; }
+        if (ok) continue; // fire-and-forget: the entries stay queued until a normal flush gets an ok (idempotent resend)
+      } else { const r = await serverPost("/api/learning/attempts", body); ok = !!r.ok; }
+      if (!ok) return { ok: false };
+      const done = new Set(chunk.map((e) => e.k));
+      done.forEach((k) => pqSent.add(k));
+      pqWrite(pqRead().filter((e) => !done.has(e.k)));
+    }
+    return { ok: true };
+  } finally { pqBusy = false; }
+}
+
 export async function syncAttempts(userId, grade, subject, prog) {
   if (!_SA || !_LD || !UUID_RE.test(String(userId || "")) || (subject !== "English" && subject !== "Chinese")) return { skipped: true };
+  flushAttempts(userId).catch(() => {}); // retry anything an earlier incremental send left behind
   const key = `${userId}_${grade}_${subject}`;
   if (atBusy[key]) return { skipped: true };
   const since = Number(lsJson(AT_MARKER, {})[key]) || 0;
-  const fresh = ((prog && prog.trials) || []).filter(x => x && x.itemId != null && typeof x.ts === "number" && x.ts > since && AT_MODES.includes(x.mode) && x.userAnswer !== undefined && x.userAnswer !== null);
+  const fresh = ((prog && prog.trials) || []).filter(x => x && x.itemId != null && typeof x.ts === "number" && x.ts > since && AT_MODES.includes(x.mode) && attemptSendable(x));
   if (!fresh.length) return { skipped: true };
   atBusy[key] = true;
   try {
     const items = [];
-    for (const x of fresh) {
-      const base = { itemId: String(x.itemId), mode: x.mode, setId: x.setId || undefined, sessionNum: x.sessionNum, sessionId: x.sessionId, ts: x.ts, grade, subject };
-      items.push({ ...base, answer: x.userAnswer, answerSeq: x.userAnswerSeq, answerReason: x.userAnswerReason, attemptNo: 1, antiGuess: !!x.guessed, answerText: x.attemptNo === 1 ? x.answerText : undefined, ...(typeof x.elapsedMs === "number" ? { elapsedMs: x.elapsedMs, timingSource: x.timingSource } : {}) });
-      if (x.retryAnswer !== undefined && x.retryAnswer !== null) items.push({ ...base, answer: x.retryAnswer, attemptNo: 2, answerText: x.attemptNo >= 2 ? x.answerText : undefined });
-    }
+    for (const x of fresh) items.push(...trialToAttemptItems(x, grade, subject)); // backstop: idempotent with the incremental sends
     let ok = true;
     for (let i = 0; i < items.length; i += 300) {
       const r = await serverPost("/api/learning/attempts", { items: items.slice(i, i + 300) });

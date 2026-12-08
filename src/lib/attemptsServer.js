@@ -91,14 +91,31 @@ export async function saveSession({ admin, studentId, body, now }) {
     subject: SESSION_SUBJECTS.includes(subject) ? subject : null, mode: SESSION_MODES.includes(mode) ? mode : null,
     set_key: str(b.setKey, 200) || null, started_at: iso(b.startedAt, nowMs), ended_at: iso(b.endedAt, nowMs),
     active_ms: int(b.activeMs, 86400000), idle_ms: int(b.idleMs, 86400000), item_count: int(b.itemCount, 1000),
-    first_try_correct: int(b.firstTryCorrect, 1000), guessed_count: int(b.guessedCount, 1000), junk_count: int(b.junkCount, 1000) || 0,
+    first_try_correct: int(b.firstTryCorrect, 1000), guessed_count: int(b.guessedCount, 1000), junk_count: b.junkCount == null ? null : int(b.junkCount, 1000),
+    last_seen_at: new Date(nowMs).toISOString(), // #182: server time of the last sign of life (start, heartbeat or end)
   };
-  const ex = await admin.from("practice_sessions").select("student_id").eq("id", row.id).maybeSingle();
+  const ex = await admin.from("practice_sessions").select("student_id,started_at").eq("id", row.id).maybeSingle();
   if (ex.error) return isMissingColumnError(ex.error) ? { ok: true, skipped: true } : { status: 500, error: "could not record" };
   if (ex.data && ex.data.student_id !== studentId) return { status: 400, error: "bad request" };
-  const { error } = ex.data
-    ? await admin.from("practice_sessions").update(Object.fromEntries(Object.entries(row).filter(([k, v]) => v != null && k !== "id" && k !== "student_id" && k !== "started_at"))).eq("id", row.id).eq("student_id", studentId)
-    : await admin.from("practice_sessions").insert({ ...row, started_at: row.started_at || new Date(nowMs).toISOString() });
+  // An end-only or heartbeat-only call for an unknown id must not create a row (its started_at would be made up).
+  if (!ex.data && !row.started_at) return { ok: true, ignored: true };
+  const startedAt = (ex.data && ex.data.started_at) || row.started_at;
+  if (row.ended_at && startedAt && Date.parse(row.ended_at) < Date.parse(startedAt)) row.ended_at = new Date(Date.parse(startedAt)).toISOString(); // never end before the start
+  const upd = (withSeen) => {
+    const patch = Object.fromEntries(Object.entries(row).filter(([k, v]) => v != null && k !== "id" && k !== "student_id" && k !== "started_at" && (withSeen || k !== "last_seen_at")));
+    return admin.from("practice_sessions").update(patch).eq("id", row.id).eq("student_id", studentId);
+  };
+  const write = async (withSeen) => {
+    if (ex.data) return upd(withSeen);
+    const rec = { ...row, junk_count: row.junk_count == null ? 0 : row.junk_count };
+    if (!withSeen) delete rec.last_seen_at;
+    const r = await admin.from("practice_sessions").insert(rec);
+    // Two calls raced to create the same id: the other one won, so update instead of failing.
+    if (r.error && (r.error.code === "23505" || /duplicate key|unique/i.test(String(r.error.message || "")))) return upd(withSeen);
+    return r;
+  };
+  let { error } = await write(true);
+  if (error && isMissingColumnError(error)) ({ error } = await write(false)); // last_seen_at column not applied yet: keep the old behaviour
   if (error) return isMissingColumnError(error) ? { ok: true, skipped: true } : { status: 500, error: "could not record" };
   return { ok: true };
 }

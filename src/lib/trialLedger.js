@@ -99,6 +99,7 @@ export function normalizeTrial(r, meta) {
     ...(typeof r.sessionId === 'string' ? { sessionId: r.sessionId } : {}),
     // Additive (#177): how the elapsed time was measured, and the in-session retry answer (both feed the server attempt log only).
     ...(r.timingSource === 'item' || r.timingSource === 'page_share' ? { timingSource: r.timingSource } : {}),
+    ...(typeof r.retryElapsedMs === 'number' && isFinite(r.retryElapsedMs) ? { retryElapsedMs: Math.round(r.retryElapsedMs), retryTimingSource: r.retryTimingSource === 'page_share' ? 'page_share' : 'item' } : {}), // #182
     ...(keepAnswer(r.retryAnswer) !== undefined ? { retryAnswer: keepAnswer(r.retryAnswer) } : {}),
     ...(typeof r.answerText === 'string' && r.answerText ? { answerText: r.answerText.slice(0, 500) } : {}),
     ...(Number.isInteger(r.attemptNo) && r.attemptNo >= 1 && r.attemptNo <= 20 ? { attemptNo: r.attemptNo } : {}),

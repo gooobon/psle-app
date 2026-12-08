@@ -21,6 +21,7 @@ export default function ParentStudyRecords({ childId, subject }) {
       <div style={card}>
         <div style={{ fontSize: 13, fontWeight: 800, color: "#1B2340" }}>First attempt accuracy</div>
         <div style={{ fontSize: 11, color: "#6B6F7B", margin: "2px 0 6px" }}>First attempt means the first time a question was answered.</div>
+        <div data-testid="first-attempt-note" style={{ fontSize: 11, color: "#6B6F7B", margin: "0 0 6px" }}>Counts the first time each question was answered, right or wrong. The skill chart above counts only answers that were right first time without a hint or a guess, and keeps one result per question, so the two numbers can differ.</div>
         <div data-testid="first-attempt-pct" style={{ fontSize: 13, color: "#1B2340" }}>
           {fa.total ? fa.pct + "% (" + fa.correct + " of " + fa.total + " questions)" : "Not recorded yet"}
         </div>
@@ -30,7 +31,7 @@ export default function ParentStudyRecords({ childId, subject }) {
         {(d.sessions || []).length === 0 && <div style={{ fontSize: 12, color: "#6B6F7B" }}>No sessions recorded yet.</div>}
         {(d.sessions || []).map((s) => (
           <div key={s.id} data-testid="study-session" style={{ fontSize: 12, color: "#1B2340", padding: "5px 0", borderTop: "1px solid #F0EBDD" }}>
-            {fmtSgt(s.startedAt)} to {s.open ? (s.stale ? "not closed" : "in progress") : fmtSgt(s.endedAt)} (SGT)
+            {fmtSgt(s.startedAt)} to {s.open ? (s.stale ? "not closed" + (s.lastSeenAt ? " (last seen " + fmtSgt(s.lastSeenAt) + ")" : "") : "in progress") : fmtSgt(s.endedAt)} (SGT)
             {"  |  "}{s.activeMin == null ? "active time not recorded" : s.activeMin + " min active"}
             {s.mode ? "  |  " + s.mode : ""}{s.items ? "  |  " + s.items + " questions" : ""}
           </div>
