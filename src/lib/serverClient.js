@@ -203,6 +203,7 @@ const LD_MODES = ["exam", "mock", "drill", "homework"];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ldBusy = {};
 export async function syncLearningTrials(userId, grade, subject, prog) {
+  syncAttempts(userId, grade, subject, prog).catch(() => {}); // #177: independent of the trial sync below (own marker, own route)
   if (!_SA || !_LD || !UUID_RE.test(String(userId || "")) || (subject !== "English" && subject !== "Chinese")) return { skipped: true };
   const key = `${userId}_${grade}_${subject}`;
   if (ldBusy[key]) return { skipped: true };
@@ -233,8 +234,43 @@ export async function syncLearningTrials(userId, grade, subject, prog) {
   } finally { ldBusy[key] = false; }
 }
 
-// ── Practice session log (issue #128). Flag NEXT_PUBLIC_ANSWER_TIMING_ENABLED, default off. Fire-and-forget; never throws or blocks. ──
-export function reportPracticeSession(payload) {
-  if (!_SA || !_LD || !_AT || !payload) return;
-  try { serverPost("/api/learning/sessions", payload).catch(() => {}); } catch {}
+// ── Practice session log (issues #128, #177). Needs server login + the learning dashboard flag; NOT the answer-timing flag. ──
+// Fire-and-forget; never throws or blocks. keepalive lets the end call survive a closing tab (pagehide).
+export function reportPracticeSession(payload, keepalive) {
+  if (!_SA || !_LD || !payload) return;
+  try {
+    if (keepalive && typeof fetch === "function") {
+      fetch("/api/learning/sessions", { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).catch(() => {});
+    } else serverPost("/api/learning/sessions", payload).catch(() => {});
+  } catch {}
+}
+
+// ── Attempt log sync (issue #177). Copies every graded answer (incl. the in-session retry and round-review re-solves) to the
+// append-only server log. Own marker; never modifies or clears local data. The server grades; it never trusts client correctness. ──
+const AT_MARKER = "genius_attempts_sync_v1";
+const AT_MODES = ["exam", "mock", "drill", "homework", "review"];
+const atBusy = {};
+export async function syncAttempts(userId, grade, subject, prog) {
+  if (!_SA || !_LD || !UUID_RE.test(String(userId || "")) || (subject !== "English" && subject !== "Chinese")) return { skipped: true };
+  const key = `${userId}_${grade}_${subject}`;
+  if (atBusy[key]) return { skipped: true };
+  const since = Number(lsJson(AT_MARKER, {})[key]) || 0;
+  const fresh = ((prog && prog.trials) || []).filter(x => x && x.itemId != null && typeof x.ts === "number" && x.ts > since && AT_MODES.includes(x.mode) && x.userAnswer !== undefined && x.userAnswer !== null);
+  if (!fresh.length) return { skipped: true };
+  atBusy[key] = true;
+  try {
+    const items = [];
+    for (const x of fresh) {
+      const base = { itemId: String(x.itemId), mode: x.mode, setId: x.setId || undefined, sessionNum: x.sessionNum, sessionId: x.sessionId, ts: x.ts, grade, subject };
+      items.push({ ...base, answer: x.userAnswer, answerSeq: x.userAnswerSeq, answerReason: x.userAnswerReason, attemptNo: 1, antiGuess: !!x.guessed, answerText: x.attemptNo === 1 ? x.answerText : undefined, ...(typeof x.elapsedMs === "number" ? { elapsedMs: x.elapsedMs, timingSource: x.timingSource } : {}) });
+      if (x.retryAnswer !== undefined && x.retryAnswer !== null) items.push({ ...base, answer: x.retryAnswer, attemptNo: 2, answerText: x.attemptNo >= 2 ? x.answerText : undefined });
+    }
+    let ok = true;
+    for (let i = 0; i < items.length; i += 300) {
+      const r = await serverPost("/api/learning/attempts", { items: items.slice(i, i + 300) });
+      if (!r.ok) { ok = false; break; }
+    }
+    if (ok) { const top = Math.max(...fresh.map(x => x.ts)); try { localStorage.setItem(AT_MARKER, JSON.stringify({ ...lsJson(AT_MARKER, {}), [key]: top })); } catch {} }
+    return { ok };
+  } finally { atBusy[key] = false; }
 }

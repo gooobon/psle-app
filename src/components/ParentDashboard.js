@@ -19,6 +19,7 @@ import { SUBJECTS, GRADES, LIVE_CONTENT, ComingSoonToast, ComingSoonScreen } fro
 import { causeLabel } from "@/lib/wrongNotebook";
 import ParentAssignPractice from "@/components/ParentAssignPractice";
 import ParentMistakeDetail from "@/components/ParentMistakeDetail";
+import ParentStudyRecords from "@/components/ParentStudyRecords";
 import ParentWeakSpots from "@/components/ParentWeakSpots";
 import { PARENT_DETAIL, STUDENT_FRIENDS } from "@/lib/supabase/config";
 
@@ -95,7 +96,7 @@ function ParentMistakesTab({child, history, grade, subject, homeworkSimilarFor, 
     srv.filter(x=>!x.grade || x.grade===grade).forEach(x=>{
       const mm = /^set-(\d+)$/.exec(x.attempt_key||"");
       allMistakes.push({
-        waId:x.id, key:x.id, id:x.question_id, q:x.question_text||undefined, topic:x.section_type||undefined, sectionType:x.section_type||undefined,
+        waId:x.id, resolvedAt:x.resolved_at||null, key:x.id, id:x.question_id, q:x.question_text||undefined, topic:x.section_type||undefined, sectionType:x.section_type||undefined,
         yourAnswer:x.student_answer||undefined, correctAnswer:x.correct_answer||undefined,
         cause:x.cause||undefined,
         sessionNum: mm?Number(mm[1]):0, sessionDate:x.attempted_at,
@@ -809,7 +810,7 @@ function ParentApp({user, linkedStudents, onLogout, getProgress, setProgress, re
         )}
         {parentToast&&<ComingSoonToast message={parentToast} onDone={()=>setParentToast(null)}/>}
         {child&&tab!=="rewards"&&tab!=="friends"&&tab!=="learning"&&tab!=="papers"&&!LIVE_CONTENT[`${grade}_${subject}`]&&<ComingSoonScreen grade={grade} subject={subject}/>}
-        {child&&SERVER_AUTH&&LEARNING_DASHBOARD&&child.serverId&&tab==="learning" && (["English","Chinese"].includes(subject)?<LearningDashboard childId={child.serverId} subject={subject}/>:<ComingSoonScreen grade={grade} subject={subject}/>)}
+        {child&&SERVER_AUTH&&LEARNING_DASHBOARD&&child.serverId&&tab==="learning" && (["English","Chinese"].includes(subject)?<><LearningDashboard childId={child.serverId} subject={subject}/><ParentStudyRecords childId={child.serverId} subject={subject}/></>:<ComingSoonScreen grade={grade} subject={subject}/>)}
         {child&&SERVER_AUTH&&MOCK_EXAMS_ENABLED&&child.serverId&&(subject==="English"||(CHINESE_MOCK_ENABLED&&subject==="Chinese"))&&tab==="papers" && <ParentExams child={child}/>}
         {child&&SERVER_AUTH&&REWARDS&&tab==="rewards" && <ParentRewards child={child}/>}
         {child&&friendsTabAvailable({serverAuth:SERVER_AUTH,friendsFlag:STUDENT_FRIENDS,child})&&tab==="friends" && <ParentFriends child={child}/>}
