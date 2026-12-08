@@ -1368,7 +1368,7 @@ function EditingPage({ set, sectionLabel, marks, onPageDone, onAttempts, reviewM
 }
 
 
-function CompPage({ set, sectionLabel, marks, onPageDone, reviewMode, reviewResults, isZh }) {
+function CompPage({ set, sectionLabel, marks, onPageDone, onAttempts, reviewMode, reviewResults, isZh }) {
   const questions = set.questions || [];
   const passage   = set.passage   || '';
 
@@ -1500,9 +1500,9 @@ function CompPage({ set, sectionLabel, marks, onPageDone, reviewMode, reviewResu
     setActiveQ(questions[0]?.id || null);
   }
 
-  function handleFinish() {
+  function buildResults() {
     const t = Date.now() - startRef.current;
-    const results = questions.map(q => ({
+    return questions.map(q => ({
       id:          q.id,
       topic:       'Comprehension',
       sectionType: 'Comprehension',
@@ -1516,8 +1516,10 @@ function CompPage({ set, sectionLabel, marks, onPageDone, reviewMode, reviewResu
       ...AF(answers[q.id], undefined, false, q.options),
       timeTaken:   Math.round(t / Math.max(questions.length, 1)),
     }));
-    onPageDone(results, true);
   }
+  function handleFinish() { onPageDone(buildResults(), true); }
+  // #182: send first answers on submit (idempotent; same idem key as the section-end / set-finish send).
+  useEffect(() => { if (!reviewMode && submitted && onAttempts) onAttempts(buildResults()); }, [submitted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // -------------------------------------------------
   // Passage with post-submit highlights
@@ -2322,7 +2324,7 @@ function ExamSummary({ results, duration, onHome, onRetry, isZh }) {
 // 
 //  EXAM SESSION SCREEN - Main controller
 // 
-function SynthesisPage({ items, sectionLabel, marks, onPageDone, reviewMode, reviewResults, isZh }) {
+function SynthesisPage({ items, sectionLabel, marks, onPageDone, onAttempts, reviewMode, reviewResults, isZh }) {
   const F = isZh ? ZH_FONT : EXAM_FONT;
   const _rev = reviewMode ? Object.fromEntries((reviewResults || []).map(r => [r.id, r.userAnswer])) : null;
   const qs = items || [];
@@ -2348,16 +2350,18 @@ function SynthesisPage({ items, sectionLabel, marks, onPageDone, reviewMode, rev
   // CLEANUP1_SYNTH_GUARD: every item needs an answer (typed text or a built tile sentence)
   const allAnswered = qs.every(q => String((answers && answers[q.id]) || '').trim().length > 0 || (built && Array.isArray(built[q.id]) && built[q.id].length > 0));
   function handleSubmit() { if (!submitted && allAnswered) setSubmitted(true); }
-  function handleFinish() {
+  function buildResults() {
     const t = Date.now() - startRef.current;
-    const results = qs.map(q => ({
+    return qs.map(q => ({
       id: q.id, topic: "Synthesis", sectionType: "Synthesis", scored: false,
       skill: q.skill, trapType: q.explain && q.explain.trapType,
       userAnswer: answers[q.id], correct: false, ...AF(answers[q.id] || (built && Array.isArray(built[q.id]) && Array.isArray(q.tiles) ? built[q.id].map(i => q.tiles[i]).join('') : undefined), undefined, false),
       timeTaken: Math.round(t / Math.max(qs.length, 1)),
     }));
-    onPageDone(results, true);
   }
+  function handleFinish() { onPageDone(buildResults(), true); }
+  // #182: send first answers on submit (idempotent; same idem key as the section-end / set-finish send).
+  useEffect(() => { if (!reviewMode && submitted && onAttempts) onAttempts(buildResults()); }, [submitted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function Translations({ q }) {
     if (!q.question_en && !q.answer_en) return null;
@@ -2534,7 +2538,7 @@ function SynthesisPage({ items, sectionLabel, marks, onPageDone, reviewMode, rev
 //  set = { id, instruction, pool[6], items[{ num, stem, answer(poolIdx),
 //          explain, explanation }] }
 // 
-function MatchPage({ set, sectionLabel, marks, onPageDone, reviewMode, reviewResults, isZh }) {
+function MatchPage({ set, sectionLabel, marks, onPageDone, onAttempts, reviewMode, reviewResults, isZh }) {
   const F = isZh ? ZH_FONT : EXAM_BODY;
   const pool = set.pool || [];
   const items = set.items || [];
@@ -2558,9 +2562,9 @@ function MatchPage({ set, sectionLabel, marks, onPageDone, reviewMode, reviewRes
 
   function handleSubmit() { if (!submitted) setSubmitted(true); }
 
-  function handleFinish() {
+  function buildResults() {
     const t = Date.now() - startRef.current;
-    const results = items.map(it => ({
+    return items.map(it => ({
       id: set.id + "_" + it.num, topic: "VocabMatch", sectionType: "VocabMatch",
       skill: it.skill, trapType: it.explain && it.explain.trapType,
       userAnswer: answers[it.num],
@@ -2569,8 +2573,10 @@ function MatchPage({ set, sectionLabel, marks, onPageDone, reviewMode, reviewRes
       ...AF(answers[it.num], undefined, false),
       timeTaken: Math.round(t / Math.max(items.length, 1)),
     }));
-    onPageDone(results, true);
   }
+  function handleFinish() { onPageDone(buildResults(), true); }
+  // #182: send first answers on submit (idempotent; same idem key as the section-end / set-finish send).
+  useEffect(() => { if (!reviewMode && submitted && onAttempts) onAttempts(buildResults()); }, [submitted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const allAnswered = items.every(it => answers[it.num] !== undefined);
   const score = submitted ? items.filter(it => answers[it.num] === it.answer).length : 0;
@@ -2967,7 +2973,7 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
       )}
 
       {(sectionType === "VocabMatch") && (
-        <MatchPage reviewMode={reviewMode} reviewResults={reviewResults} isZh={isZh}
+        <MatchPage onAttempts={emitAttempts} reviewMode={reviewMode} reviewResults={reviewResults} isZh={isZh}
           key={secIdx}
           set={(section.items || [])[0] || {}}
           sectionLabel={sectionLabel}
@@ -2987,7 +2993,7 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
       )}
 
       {(sectionType === "Synthesis" || sectionType === "SentenceCraft") && (
-        <SynthesisPage reviewMode={reviewMode} reviewResults={reviewResults} isZh={isZh}
+        <SynthesisPage onAttempts={emitAttempts} reviewMode={reviewMode} reviewResults={reviewResults} isZh={isZh}
           key={secIdx}
           items={section.items || []}
           sectionLabel={sectionLabel}
@@ -2997,7 +3003,7 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
       )}
 
       {(sectionType === "Comprehension" || sectionType === "ReadingMcq" || sectionType === "ReadingOpen") && (
-        <CompPage reviewMode={reviewMode} reviewResults={reviewResults} isZh={isZh}
+        <CompPage onAttempts={emitAttempts} reviewMode={reviewMode} reviewResults={reviewResults} isZh={isZh}
           key={secIdx}
           set={(section.items || [])[0] || {}}
           sectionLabel={sectionLabel}

@@ -193,4 +193,17 @@ await ok("source checks: note under First attempt accuracy, additive migration, 
   assert.ok(/x\.userAnswer !== undefined && x\.userAnswer !== null/.test(ld), "learning_trials filter untouched (mastery unchanged)");
 });
 
+await ok("source checks: every auto-gradable page uploads on submit (Exit after Submit Answers keeps first attempts)", () => {
+  const src = fs.readFileSync(new URL("../src/components/ExamSession.js", import.meta.url), "utf8");
+  for (const name of ["MCQPage", "ClozePage", "EditingPage", "CompPage", "SynthesisPage", "MatchPage"]) {
+    const i = src.indexOf("function " + name + "(");
+    assert.ok(i >= 0, name + " exists");
+    const j = src.indexOf("\nfunction ", i + 10), body = src.slice(i, j < 0 ? undefined : j);
+    assert.ok(/\bonAttempts\b/.test(body.split("\n")[0]), name + " takes onAttempts");
+    assert.ok(/useEffect\(\(\) => \{ if \(!reviewMode && submitted && onAttempts\) onAttempts\(buildResults\(\)\)/.test(body), name + " sends on submit");
+    assert.ok(new RegExp("<" + name + " onAttempts=\\{emitAttempts\\}").test(src), name + " is wired to emitAttempts");
+  }
+  assert.ok(/function handleFinish\(\) \{ onPageDone\(buildResults\(\), true\); \}/.test(src.slice(src.indexOf("function CompPage("))), "Comp finish reuses buildResults (same results -> same idem key)");
+});
+
 console.log(`\n${n} checks run`);
