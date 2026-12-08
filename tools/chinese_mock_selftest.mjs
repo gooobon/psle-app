@@ -100,6 +100,17 @@ ok("inferred marks are labelled (every section has a known basis; equal-split se
   assert.ok(launchable.some((s) => s.inferred));
 });
 
+ok("issue #175: exactly the 4 sourced papers are launchable; sections use app topic codes and known bases", () => {
+  assert.deepEqual(launchable.map((s) => s.row.id).sort(), ["p3_zh_wa1_2025", "p3_zh_wa1_tao_nan_2025", "p3_zh_wa1_tao_nan_maintest_2025", "p3_zh_wa1_tao_nan_supplementary5_2025"]);
+  const TOPICS = ["BianZi", "PinYin", "CiYu", "PeiDui", "TianKong", "JuZi", "YueReadMCQ", "YueReadOpen"];
+  for (const s of launchable) for (const sec of s.entry.sections) {
+    assert.ok(TOPICS.includes(sec.topic), s.row.id + ": topic " + sec.topic);
+    assert.ok(Z.MARK_BASES.includes(sec.basis), s.row.id + ": basis " + sec.basis);
+    assert.match(sec.label, /[\u4e00-\u9fff]/, s.row.id + ": label has Chinese");
+  }
+  for (const s of launchable) assert.equal(s.plan.length, new Set(s.plan.map((x) => x.label)).size, s.row.id + ": one plan section per topic");
+});
+
 ok("checkMarks rejects bad sidecars (no invented totals)", () => {
   const e = launchable[0].entry, ids = Object.values(e.sections).flatMap((s) => Object.keys(s.marks));
   const bump = JSON.parse(JSON.stringify(e)); bump.total += 1;
