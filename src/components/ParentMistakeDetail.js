@@ -59,6 +59,7 @@ export default function ParentMistakeDetail({ child, subject, mistakes }) {
         const fromTrial = extra && extra.answers ? extra.answers[m.id] : null;
         const attempts = extra && extra.attempts && extra.attempts[m.id];
         const elapsedMs = extra && extra.elapsed ? extra.elapsed[m.id] : null;
+        const lg = extra && extra.logAvailable && extra.log ? extra.log[m.id] : null;
         const expl = explanationOf(m.id);
         return (
           <div key={m.key} style={card}>
@@ -89,7 +90,13 @@ export default function ParentMistakeDetail({ child, subject, mistakes }) {
                   <b>Explanation: </b>{expl || "No explanation stored for this question."}
                 </div>
                 <div style={{ fontSize: 12, color: "#6B6F7B", marginBottom: 8 }}>
-                  Attempts: {attempts || "not recorded"}  |  Date: {fmtDate(m.sessionDate) || "unknown"}  |  {timeTakenText(elapsedMs)}
+                  {lg
+                    ? <span data-testid="attempt-log">First attempt: {lg.firstCorrect == null ? "not recorded" : lg.firstCorrect ? "correct" : "wrong"}  |  Retries: {lg.retries}  |  </span>
+                    : <span>Attempts: {attempts || "not recorded"}  |  </span>}
+                  Date: {fmtDate(m.sessionDate) || "unknown"}  |  {timeTakenText(lg && lg.elapsedMs ? lg.elapsedMs : elapsedMs)}
+                </div>
+                <div data-testid="resolved-status" style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, color: m.resolvedAt ? "#4F6B22" : "#B3261E" }}>
+                  {m.resolvedAt ? "Resolved on " + (fmtDate(m.resolvedAt) || "an earlier date") : "Not resolved yet"}
                 </div>
                 <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                   <span style={{ fontSize: 11, fontWeight: 700, color: "#6B6F7B" }}>Cause</span>

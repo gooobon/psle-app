@@ -21,9 +21,8 @@ export function normTyped(s) {
 import ZhReviewGate from "@/components/ZhReviewGate";
 import { addUnknown as zhAddUnknown, getSessionUnknown as zhGetSessionUnknown, clearSessionUnknown as zhClearSessionUnknown, assembleGate as zhAssembleGate, coreWordsFromWrong as zhCoreWordsFromWrong } from "@/lib/zhReview";
 import { detectPageGuesses } from "@/lib/antiGuess";
-import { ANSWER_TIMING } from "@/lib/supabase/config"; // #128, default off
 import { createActiveTimer, bindVisibility, combineGuess, attemptFields } from "@/lib/answerTiming";
-const AF = (first, retry, retried, options) => (ANSWER_TIMING ? attemptFields(first, retry, retried, options) : {}); // #128: answerText + attemptNo, {} when flag off
+const AF = (first, retry, retried, options) => attemptFields(first, retry, retried, options); // #128/#177: answerText + attemptNo, no longer behind the answer-timing flag
 import { reportPracticeSession } from "@/lib/serverClient";
 
 // Function words never worth pushing into the review gate (too common to be a
@@ -476,7 +475,7 @@ function MCQPage({ items, pageIdx, totalPages, globalQStart, sectionLabel, marks
   const answeredAtRef = useRef({});        // P5: ms-from-page-start when each item was (last) answered
   const [flaggedIds, setFlaggedIds] = useState(null); // P5: fast-guess ids (Set)
   const timerRef = useRef(null), elapsedRef = useRef({}); // #128: active ms per item (tab-hidden and >60 s idle excluded)
-  useEffect(() => { if (!ANSWER_TIMING || reviewMode) return undefined; timerRef.current = createActiveTimer(); return bindVisibility(timerRef.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (reviewMode) return undefined; timerRef.current = createActiveTimer(); return bindVisibility(timerRef.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   function handleSelect(id, i) {
     if (submitted) return;
@@ -520,8 +519,8 @@ function MCQPage({ items, pageIdx, totalPages, globalQStart, sectionLabel, marks
       id: q.id, topic: q.topic, sectionType: q.topic, userAnswer: answers[q.id],
       skill: q.skill, trapType: q.explain && q.explain.trapType,
       correct: answers[q.id] === q.answer,
-      guessed: ANSWER_TIMING && !reviewMode ? combineGuess(flaggedIds && flaggedIds.has(q.id), elapsedRef.current[q.id], 'mcq') : !!(flaggedIds && flaggedIds.has(q.id)),
-      ...(ANSWER_TIMING && !reviewMode && elapsedRef.current[q.id] != null ? { elapsedMs: elapsedRef.current[q.id] } : {}),
+      guessed: !!(flaggedIds && flaggedIds.has(q.id)), // unchanged scoring input (#177): the time rule is applied to the attempt log only, never to guessed
+      ...(!reviewMode && elapsedRef.current[q.id] != null ? { elapsedMs: elapsedRef.current[q.id], timingSource: 'item' } : {}),
       ...(reviewMode ? {} : AF(answers[q.id], retryAnswers[q.id], answers[q.id] !== q.answer && retried[q.id], q.options)),
       solvedAfterHint: answers[q.id] !== q.answer && retriedCorrect[q.id],
       attempts: answers[q.id] === q.answer ? 1 : retried[q.id] ? 2 : 1,
@@ -2712,7 +2711,7 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
   const [liveAnswered, setLiveAnswered] = useState(0); // answers entered on the current page (display only)
   const [confirmLeave, setConfirmLeave] = useState(false);
   const startRef = useRef(Date.now());
-  // #128: session log + page timer (all no-ops unless the answer-timing flag is on).
+  // #128/#177: session log + page timer. No longer behind the answer-timing flag; still needs server login + learning dashboard.
   const logRef = useRef({ id: null, timer: null, stats: null });
   const subjectOf = isZh ? "Chinese" : "English", modeOf = sessionMode || (isMockExam ? "mock" : "exam");
   const setKeyOf = (plan && plan[0] && (plan[0].setId || (plan[0].items && plan[0].items[0] && plan[0].items[0].id))) || "";
@@ -2720,17 +2719,20 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
     const L = logRef.current;
     if (!L.id || L.ended) return;
     L.ended = true;
-    const tot = L.timer.totals(), st = L.stats || {};
-    reportPracticeSession({ id: L.id, subject: subjectOf, mode: modeOf, setKey: String(setKeyOf), endedAt: new Date().toISOString(), activeMs: tot.activeMs, idleMs: tot.idleMs, itemCount: st.n || 0, firstTryCorrect: st.ft || 0, guessedCount: st.g || 0 });
+    reportPracticeSession(endPayload(L));
   };
+  const endPayload = (L) => { const tot = L.timer.totals(), st = L.stats || {}; return { id: L.id, subject: subjectOf, mode: modeOf, setKey: String(setKeyOf), endedAt: new Date().toISOString(), activeMs: tot.activeMs, idleMs: tot.idleMs, itemCount: st.n || 0, firstTryCorrect: st.ft || 0, guessedCount: st.g || 0 }; };
   useEffect(() => {
-    if (!ANSWER_TIMING || reviewMode) return undefined;
+    if (reviewMode) return undefined;
     const id = (typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : null;
     if (!id) return undefined;
     const timer = createActiveTimer(); logRef.current = { id, timer, stats: null, ended: false };
     const detach = bindVisibility(timer);
     reportPracticeSession({ id, subject: subjectOf, mode: modeOf, setKey: String(setKeyOf), startedAt: new Date().toISOString() });
-    return () => { detach(); endLog(); }; // closes the row on finish or when the student leaves
+    // pagehide: a closed tab still ends the row (keepalive request). The row is written again on a normal finish, which just overwrites the end fields.
+    const onHide = () => { const L = logRef.current; if (L.id && !L.ended) reportPracticeSession(endPayload(L), true); };
+    window.addEventListener("pagehide", onHide);
+    return () => { window.removeEventListener("pagehide", onHide); detach(); endLog(); }; // closes the row on finish or when the student leaves
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // NOTE: the P4 review gate is NOT shown here. A Chinese "problem set" is
@@ -2770,7 +2772,7 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
       const lap = L.timer ? L.timer.lap().activeMs : 0; // page-level time: per-item fallback for non-MCQ formats
       const tagged = results.map(r => {
         let x = (r && r.sectionType !== sectionType) ? { ...r, sectionType, topic: sectionType } : r;
-        if (L.id && x) x = { ...x, sessionId: L.id, ...(x.elapsedMs == null ? { elapsedMs: Math.round(lap / Math.max(1, results.length)) } : {}) };
+        if (L.id && x) x = { ...x, sessionId: L.id, ...(x.elapsedMs == null ? { elapsedMs: Math.round(lap / Math.max(1, results.length)), timingSource: 'page_share' } : {}) };
         return x;
       });
       if (L.id) { const st = L.stats || (L.stats = { n: 0, ft: 0, g: 0 }); tagged.forEach(x => { if (!x || x.scored === false) return; st.n++; if (x.correct && !x.guessed && !x.solvedAfterHint) st.ft++; if (x.guessed) st.g++; }); }

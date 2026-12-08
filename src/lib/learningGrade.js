@@ -139,7 +139,7 @@ export function resolveItem(byId, id) {
     if (q.id !== id || typeof q.answer !== "number") return null;
     // An MCQ with fewer than 2 options cannot be answered, so it is not auto-graded (never an always-wrong item).
     if (!Array.isArray(q.options) || q.options.length < 2 || q.answer >= q.options.length) return null;
-    return { ...base, skill: q.skill || null, trap: trapOf(q), grade: (p) => ({ scored: true, correct: p.val === q.answer }) };
+    return { ...base, isMcq: true, skill: q.skill || null, trap: trapOf(q), grade: (p) => ({ scored: true, correct: p.val === q.answer }) };
   }
   const c = hit.container, cid = hit.containerId;
   const num = Number(String(id).slice(cid.length + 1));

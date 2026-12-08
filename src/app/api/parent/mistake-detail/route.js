@@ -7,6 +7,7 @@ import { PARENT_DETAIL } from "@/lib/supabase/config";
 import { SUBJECT_KEYS } from "@/lib/activity";
 import { isParentCause, attemptSummary } from "@/lib/parentDetail";
 import { loadMistakeExtras } from "@/lib/parentDetailServer";
+import { summarizeAttempts } from "@/lib/attemptLog";
 
 export const runtime = "nodejs";
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -25,7 +26,9 @@ export async function GET(request) {
   if (!UUID.test(child) || !SUBJECT_KEYS.includes(subject)) return jerr("bad request", 400);
   const x = await loadMistakeExtras(child, subject);
   const { attempts, answers, elapsed } = attemptSummary(x.trials);
-  return jok({ tags: x.tags, tagsAvailable: x.tagsAvailable, attempts, answers, answersAvailable: x.hasAnswers, elapsed, elapsedAvailable: x.hasElapsed });
+  // #177: the append-only log wins when present (true first attempt, retries, time of the first attempt)
+  const log = x.logAvailable ? summarizeAttempts(x.attemptRows) : {};
+  return jok({ tags: x.tags, tagsAvailable: x.tagsAvailable, attempts, answers, answersAvailable: x.hasAnswers, elapsed, elapsedAvailable: x.hasElapsed, log, logAvailable: x.logAvailable });
 }
 
 export async function PUT(request) {

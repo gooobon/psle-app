@@ -25,7 +25,7 @@ export async function loadWeakTrials(studentId, subject) {
 // Tags, attempt counts and recorded answers for one child's wrong answers (never throws).
 export async function loadMistakeExtras(studentId, subject) {
   const sb = await sessionClient();
-  const out = { tags: {}, tagsAvailable: true, trials: [], hasAnswers: false, hasElapsed: false };
+  const out = { tags: {}, tagsAvailable: true, trials: [], hasAnswers: false, hasElapsed: false, attemptRows: [], logAvailable: false };
   try {
     const t = await sb.from("parent_cause_tags").select("wrong_answer_id,cause").eq("student_id", studentId).limit(2000);
     if (t.error) out.tagsAvailable = false;
@@ -36,5 +36,10 @@ export async function loadMistakeExtras(studentId, subject) {
       .order("attempted_at", { ascending: false }).limit(5000), "item_id,first_try,attempted_at");
     out.trials = r.rows || []; out.hasAnswers = r.hasAnswers; out.hasElapsed = r.hasElapsed;
   } catch { /* no trials: attempts and answers simply stay empty */ }
+  try { // #177: append-only attempt log; missing table => logAvailable stays false and the old fields are used
+    const a = await sb.from("question_attempts").select("item_id,attempt_index,is_first_attempt,correct,elapsed_ms,attempted_at")
+      .eq("student_id", studentId).eq("subject", subject).order("attempted_at", { ascending: false }).limit(5000);
+    if (!a.error) { out.attemptRows = a.data || []; out.logAvailable = true; }
+  } catch { /* fail soft */ }
   return out;
 }
