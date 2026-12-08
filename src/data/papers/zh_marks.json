@@ -105,6 +105,285 @@
      }
     }
    ]
+  },
+  "p3_zh_wa1_tao_nan_maintest_2025": {
+   "total": 45,
+   "totalSource": "meta.totalMarks and header comment of src/data/p3/chinese/papers/wa1/wa1_tao_nan_maintest_2025.ts (printed on the paper, /45)",
+   "sectionTotalsSource": "header comment: 辨字 5 + 汉语拼音 2 + 词语选择 4 + 词语搭配 5 + 改写/扩写句子 8 + 短文填空 4 + 阅读理解(选择) 8 + 理解问答 9 = 45; 理解问答 per-question marks printed as （N分） in each question",
+   "sections": [
+    {
+     "topic": "BianZi",
+     "label": "辨字",
+     "sectionTotal": 5,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tnwa_001": 1,
+      "p3_zh_wa1tnwa_002": 1,
+      "p3_zh_wa1tnwa_003": 1,
+      "p3_zh_wa1tnwa_004": 1,
+      "p3_zh_wa1tnwa_005": 1
+     }
+    },
+    {
+     "topic": "PinYin",
+     "label": "汉语拼音",
+     "sectionTotal": 2,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tnwa_006": 1,
+      "p3_zh_wa1tnwa_007": 1
+     }
+    },
+    {
+     "topic": "CiYu",
+     "label": "词语选择",
+     "sectionTotal": 4,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tnwa_008": 1,
+      "p3_zh_wa1tnwa_009": 1,
+      "p3_zh_wa1tnwa_010": 1,
+      "p3_zh_wa1tnwa_011": 1
+     }
+    },
+    {
+     "topic": "PeiDui",
+     "label": "词语搭配",
+     "sectionTotal": 5,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tnwa_012": 1,
+      "p3_zh_wa1tnwa_013": 1,
+      "p3_zh_wa1tnwa_014": 1,
+      "p3_zh_wa1tnwa_015": 1,
+      "p3_zh_wa1tnwa_016": 1
+     }
+    },
+    {
+     "topic": "JuZi",
+     "label": "改写句子",
+     "sectionTotal": 8,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tnwa_017": 2,
+      "p3_zh_wa1tnwa_018": 2,
+      "p3_zh_wa1tnwa_019": 2,
+      "p3_zh_wa1tnwa_020": 2
+     }
+    },
+    {
+     "topic": "TianKong",
+     "label": "短文填空",
+     "sectionTotal": 4,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tnwa_021": 1,
+      "p3_zh_wa1tnwa_022": 1,
+      "p3_zh_wa1tnwa_023": 1,
+      "p3_zh_wa1tnwa_024": 1
+     }
+    },
+    {
+     "topic": "YueReadMCQ",
+     "label": "阅读理解(选择)",
+     "sectionTotal": 8,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tnwa_025": 2,
+      "p3_zh_wa1tnwa_026": 2,
+      "p3_zh_wa1tnwa_027": 2,
+      "p3_zh_wa1tnwa_028": 2
+     }
+    },
+    {
+     "topic": "YueReadOpen",
+     "label": "理解问答",
+     "sectionTotal": 9,
+     "basis": "printed",
+     "marks": {
+      "p3_zh_wa1tnwa_029a": 1,
+      "p3_zh_wa1tnwa_029b": 1,
+      "p3_zh_wa1tnwa_030": 1,
+      "p3_zh_wa1tnwa_031": 2,
+      "p3_zh_wa1tnwa_032": 2,
+      "p3_zh_wa1tnwa_033": 2
+     }
+    }
+   ]
+  },
+  "p3_zh_wa1_tao_nan_supplementary5_2025": {
+   "total": 45,
+   "totalSource": "meta.totalMarks and header comment of src/data/p3/chinese/papers/wa1/wa1_tao_nan_supplementary5_2025.ts (printed on the paper, /45)",
+   "sectionTotalsSource": "header comment: 辨字 5 + 汉语拼音 2 + 词语选择 4 + 词语搭配 5 + 改写句子 8 + 短文填空 4 + 阅读理解(选择) 8 + 理解问答 9 = 45; 理解问答 per-question marks printed as （N分） in each question",
+   "sections": [
+    {
+     "topic": "BianZi",
+     "label": "辨字",
+     "sectionTotal": 5,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tns5_001": 1,
+      "p3_zh_wa1tns5_002": 1,
+      "p3_zh_wa1tns5_003": 1,
+      "p3_zh_wa1tns5_004": 1,
+      "p3_zh_wa1tns5_005": 1
+     }
+    },
+    {
+     "topic": "PinYin",
+     "label": "汉语拼音",
+     "sectionTotal": 2,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tns5_006": 1,
+      "p3_zh_wa1tns5_007": 1
+     }
+    },
+    {
+     "topic": "CiYu",
+     "label": "词语选择",
+     "sectionTotal": 4,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tns5_008": 1,
+      "p3_zh_wa1tns5_009": 1,
+      "p3_zh_wa1tns5_010": 1,
+      "p3_zh_wa1tns5_011": 1
+     }
+    },
+    {
+     "topic": "PeiDui",
+     "label": "词语搭配",
+     "sectionTotal": 5,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tns5_012": 1,
+      "p3_zh_wa1tns5_013": 1,
+      "p3_zh_wa1tns5_014": 1,
+      "p3_zh_wa1tns5_015": 1,
+      "p3_zh_wa1tns5_016": 1
+     }
+    },
+    {
+     "topic": "JuZi",
+     "label": "改写句子",
+     "sectionTotal": 8,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tns5_017": 2,
+      "p3_zh_wa1tns5_018": 2,
+      "p3_zh_wa1tns5_019": 2,
+      "p3_zh_wa1tns5_020": 2
+     }
+    },
+    {
+     "topic": "TianKong",
+     "label": "短文填空",
+     "sectionTotal": 4,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tns5_021": 1,
+      "p3_zh_wa1tns5_022": 1,
+      "p3_zh_wa1tns5_023": 1,
+      "p3_zh_wa1tns5_024": 1
+     }
+    },
+    {
+     "topic": "YueReadMCQ",
+     "label": "阅读理解(选择)",
+     "sectionTotal": 8,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1tns5_025": 2,
+      "p3_zh_wa1tns5_026": 2,
+      "p3_zh_wa1tns5_027": 2,
+      "p3_zh_wa1tns5_028": 2
+     }
+    },
+    {
+     "topic": "YueReadOpen",
+     "label": "理解问答",
+     "sectionTotal": 9,
+     "basis": "printed",
+     "marks": {
+      "p3_zh_wa1tns5_029a": 1,
+      "p3_zh_wa1tns5_029b": 1,
+      "p3_zh_wa1tns5_030": 1,
+      "p3_zh_wa1tns5_031": 2,
+      "p3_zh_wa1tns5_032": 2,
+      "p3_zh_wa1tns5_033": 2
+     }
+    }
+   ]
+  },
+  "p3_zh_wa1_2025": {
+   "total": 30,
+   "totalSource": "meta.totalMarks and header comment of src/data/p3/chinese/papers/wa1/wa1_2025.ts (第一部分 14 分 + 第二部分 16 分 = 30 分)",
+   "sectionTotalsSource": "section comments: 一、语文应用 (Q1–Q14, 14 题 14 分); 二、造句 (Q15–Q17, 3 题 6 分); 三、阅读理解 (Q18–Q22, 5 题 10 分); 阅读理解 per-question marks printed as （N分）",
+   "sections": [
+    {
+     "topic": "PinYin",
+     "label": "汉语拼音",
+     "sectionTotal": 2,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1_001": 1,
+      "p3_zh_wa1_002": 1
+     }
+    },
+    {
+     "topic": "BianZi",
+     "label": "辨字",
+     "sectionTotal": 3,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1_003": 1,
+      "p3_zh_wa1_004": 1,
+      "p3_zh_wa1_005": 1
+     }
+    },
+    {
+     "topic": "CiYu",
+     "label": "词语选择",
+     "sectionTotal": 9,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1_006": 1,
+      "p3_zh_wa1_007": 1,
+      "p3_zh_wa1_008": 1,
+      "p3_zh_wa1_009": 1,
+      "p3_zh_wa1_010": 1,
+      "p3_zh_wa1_011": 1,
+      "p3_zh_wa1_012": 1,
+      "p3_zh_wa1_013": 1,
+      "p3_zh_wa1_014": 1
+     }
+    },
+    {
+     "topic": "JuZi",
+     "label": "造句",
+     "sectionTotal": 6,
+     "basis": "inferred_equal_split",
+     "marks": {
+      "p3_zh_wa1_015": 2,
+      "p3_zh_wa1_016": 2,
+      "p3_zh_wa1_017": 2
+     }
+    },
+    {
+     "topic": "YueReadOpen",
+     "label": "阅读理解",
+     "sectionTotal": 10,
+     "basis": "printed",
+     "marks": {
+      "p3_zh_wa1_018": 2,
+      "p3_zh_wa1_019": 2,
+      "p3_zh_wa1_020": 1,
+      "p3_zh_wa1_021": 3,
+      "p3_zh_wa1_022": 2
+     }
+    }
+   ]
   }
  }
 }
