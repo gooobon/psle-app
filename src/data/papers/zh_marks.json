@@ -161,7 +161,7 @@
     },
     {
      "topic": "JuZi",
-     "label": "改写句子",
+     "label": "改写/扩写句子",
      "sectionTotal": 8,
      "basis": "inferred_equal_split",
      "marks": {

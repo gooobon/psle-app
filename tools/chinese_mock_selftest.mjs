@@ -45,6 +45,15 @@ if (process.argv.includes("--probe")) {
       notebook: S.notebookRows(p.id, g, { studentId: "s", attemptId: "a", grade: "P3", nowIso: "2026-01-01T00:00:00Z" }).rows.length,
       trials: (S.mockTrialCandidates(p.id, g) || []).length,
     };
+    // Behavioural review facts: no stored marks, an automatic mark, and a parent mark on the first open item.
+    const base = S.reviewItems(p.id, [], "auto_submitted") || [];
+    const oq = (base.find((i) => i.openEnded) || {}).id;
+    const rv = (row) => (S.reviewItems(p.id, [row], "submitted") || []).find((i) => i.id === oq) || {};
+    out.probes[p.id].review = {
+      hasOpen: !!oq, noneMarked: base.every((i) => i.parentMark === null && i.parentMarked === false),
+      auto: rv({ question_id: oq, answer: { val: "x" }, correct: null, parent_correct: true, parent_marked_at: null }),
+      parent: rv({ question_id: oq, answer: { val: "x" }, correct: null, parent_correct: false, parent_marks: 1, parent_marked_at: "2026-12-08T00:00:00Z" }),
+    };
   }
   console.log("PROBE_JSON " + JSON.stringify(out));
   process.exit(0);
@@ -144,6 +153,12 @@ let P = null;
 ok("flag ON child process runs", () => { assert.ok(line, (run.stderr || "").slice(0, 400)); P = JSON.parse(line.slice(11)); assert.equal(P.flag, true); });
 
 if (P) {
+  ok("Supplementary Worksheet 5 catalogue label (issue #179)", () => {
+    const z = P.zh.find((x) => x.id === "p3_zh_wa1_tao_nan_supplementary5_2025");
+    assert.ok(z, "listed");
+    assert.equal(z.label, "Tao Nan School Supplementary Worksheet 5 Chinese");
+    assert.ok(!/WA1/.test(z.label));
+  });
   ok("flag ON: Chinese papers listed, with marks, Chinese label and the inferred-marks note; English count unchanged", () => {
     const offEnglish = S.listPapers().length;
     assert.equal(P.english, offEnglish);

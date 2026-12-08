@@ -7,6 +7,7 @@ import { MOCK_EXAMS_ENABLED, CHINESE_MOCK_ENABLED } from "@/lib/supabase/config"
 import { modelAnswersForParent, marksByQuestion } from "@/lib/examServer";
 import { combineMarks, percentOf, readyToSettle, parentMarkUpdate, saveParentMark } from "@/lib/examEngine";
 import { settlePaper } from "@/lib/examSettle";
+import { finalizeExpiredAttempts } from "@/lib/examFinalize";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,6 +30,8 @@ export async function GET(request) {
   if (!UUID.test(child)) return jerr("bad child", 400);
   const admin = adminClient();
   if (!(await linked(admin, me.profile.id, child))) return jerr("not your child", 403);
+  // Issue #179: a paper whose time ran out is handed in from the saved answers now, even if the child never comes back (fail soft: a failure leaves it open).
+  try { await finalizeExpiredAttempts(admin, { studentId: child }); } catch { /* listing still works */ }
   const { data: attempts, error } = await admin.from("exam_attempts").select("*").eq("student_id", child).neq("status", "in_progress").order("started_at", { ascending: false }).limit(30);
   if (error) return jerr("could not load", 500);
   const ids = (attempts || []).filter((a) => (a.open_total || 0) > 0).map((a) => a.id);
