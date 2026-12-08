@@ -8,6 +8,7 @@ import React from 'react';
 import { serverGet, serverPost } from '@/lib/serverClient';
 import { remainingSeconds, isAnswered, WARN_MINUTES, scoreLine, percentOf } from '@/lib/examEngine';
 import { CAUSES } from '@/lib/wrongNotebook';
+import { CHINESE_MOCK_ENABLED } from '@/lib/serverClient';
 import OrderTap from '@/components/OrderTap';
 
 const KEY = 'genius_exam_inprogress_v1';
@@ -253,7 +254,7 @@ function Result({ r, onDone, onReview }) {
         <div style={{ fontSize: 18, fontWeight: 900 }}>{a.label}</div>
         <div style={{ fontSize: 15, marginTop: 6 }}>Score: <b>{scoreLine({ score: a.score, total: a.total, pending: a.parentPending })}</b>{a.parentPending ? '' : ` (${percentOf(a.score, a.total) == null ? 0 : percentOf(a.score, a.total)}%)`} · Answered {a.answered}/{a.questionCount} · Time used {fmt(a.elapsedSeconds || 0)}</div>
         {short.length ? <div style={note}>Write a full answer to earn this mark. Too short or blank: {short.map((v) => 'Question ' + (v.no || v.id)).join(', ')}.</div> : null}
-        {a.parentPending ? <div style={note}>{a.parentPending} open-ended question{a.parentPending === 1 ? ' has' : 's have'} no model answer to check against and {a.parentPending === 1 ? 'is' : 'are'} not in your score.</div> : null}
+        {a.parentPending ? <div style={note}>{a.parentPending} open-ended question{a.parentPending === 1 ? ' will' : 's will'} be marked by your parent and {a.parentPending === 1 ? 'is' : 'are'} not in your score yet.</div> : null}
         {a.status === 'auto_submitted' ? <div style={note}>Time ran out, so your paper was handed in automatically.</div> : null}
         <div style={{ ...note, marginTop: 8 }}>{a.counts ? 'This paper counts as today\'s set.' : 'This paper did not count as a set: it needs at least half the time used or 80% of the questions answered.'}</div>
         {rw ? <div style={{ ...note, marginTop: 8, color: '#065F46', fontWeight: 700 }}>{rw}</div> : null}
@@ -347,6 +348,7 @@ export default function PaperExam({ onBack, onNotebook, onCause }) {
   const [sitting, setSitting] = React.useState(null);
   const [result, setResult] = React.useState(null);
   const [busy, setBusy] = React.useState('');
+  const [subj, setSubj] = React.useState('All');
   const [reviewId, setReviewId] = React.useState(null);
 
   const refresh = React.useCallback(() => serverGet('/api/student/exam').then((r) => { if (r.ok) { setD(r); setErr(''); } else setErr(r.error || 'Mock papers are not available.'); }), []);
@@ -410,7 +412,14 @@ export default function PaperExam({ onBack, onNotebook, onCause }) {
           <button style={{ ...btn(), marginTop: 8 }} disabled={!!busy} onClick={resume}>{d.open.expired ? 'Refresh' : 'Continue'}</button>
         </div>
       ) : null}
-      {d && d.papers.map((p) => {
+      {d && CHINESE_MOCK_ENABLED && d.papers.some((p) => p.subject === 'Chinese') ? (
+        <div style={{ marginBottom: 10 }}>
+          {['All', 'English', 'Chinese'].map((s) => (
+            <button key={s} onClick={() => setSubj(s)} style={{ marginRight: 8, padding: '4px 12px', borderRadius: 999, border: '2px solid ' + (subj === s ? '#7C3AED' : '#E2DBCF'), background: subj === s ? '#F5F3FF' : '#fff', cursor: 'pointer', fontSize: 13 }}>{s}</button>
+          ))}
+        </div>
+      ) : null}
+      {d && d.papers.filter((p) => !CHINESE_MOCK_ENABLED || subj === 'All' || p.subject === subj).map((p) => {
         const tries = d.attempts.filter((a) => a.paperId === p.id).length;
         return (
           <div key={p.id} style={{ ...card, border: p.id === d.recommendedId ? '2px solid #7C3AED' : 'none' }}>

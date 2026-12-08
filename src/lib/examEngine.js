@@ -39,7 +39,7 @@ export function paperFlags(row) {
 export const FLAG_NOTES = {
   key_estimated: "This paper's answer key was worked out by us, not copied from a printed key.",
   year_mismatch: "The year on this paper may be different from the label.",
-  duplicate_suspect: "This paper looks similar to another one in the list.",
+  duplicate_suspect: "This paper may overlap with another past paper.",
 };
 
 // Eligible = English, >= 45 marks, a complete answer key, and mapped to a runtime paper. Flagged papers stay IN (owner decision 2026-11-19).

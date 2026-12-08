@@ -152,7 +152,7 @@ ok("expired sitting: auto_submitted status, elapsed capped at the deadline; late
   assert.equal(E.acceptSubmitTime({ nowMs: dl + 20_001, deadline: dl }), "late");
 });
 ok("route wiring: save action, drafts reused on resume, expired -> auto-submit (not abandoned), 409 kept, no key to the client", () => {
-  const r = fs.readFileSync(path.join(ROOT, "src/app/api/student/exam/route.js"), "utf8");
+  const r = (fs.readFileSync(path.join(ROOT, "src/app/api/student/exam/route.js"), "utf8") + "\n" + fs.readFileSync(path.join(ROOT, "src/lib/examFinalize.js"), "utf8"));
   assert.ok(/b\.action === "save"/.test(r) && /cleanDraft\(a\.paper_id/.test(r) && /\.eq\("student_id", sid\)/.test(r));
   assert.ok(/status !== "in_progress"\) return jok\(\{ saved: false/.test(r) && /nowMs >= Date\.parse\(a\.deadline_at\)\) return jok\(\{ saved: false/.test(r));
   assert.ok(/autoSubmitExpired\(admin, open, nowMs\)/.test(r) && /autoSubmitExpired\(admin, stale, now\)/.test(r));
@@ -164,7 +164,7 @@ ok("route wiring: save action, drafts reused on resume, expired -> auto-submit (
   assert.ok(!/localStorage\.(removeItem|clear)\([^)]*genius_(users|progress)/.test(c));
 });
 ok("late autosave cannot overwrite or delete a graded row", () => {
-  const r = fs.readFileSync(path.join(ROOT, "src/app/api/student/exam/route.js"), "utf8");
+  const r = (fs.readFileSync(path.join(ROOT, "src/app/api/student/exam/route.js"), "utf8") + "\n" + fs.readFileSync(path.join(ROOT, "src/lib/examFinalize.js"), "utf8"));
   const save = r.slice(r.indexOf('b.action === "save"'), r.indexOf('b.action === "submit"'));
   assert.ok(/ignoreDuplicates:\s*true/.test(save), "inserting a draft must leave an existing row alone");
   assert.ok(/\.update\(\{ answer: row\.answer, flagged: row\.flagged \}\)/.test(save));
@@ -285,7 +285,7 @@ ok("the student's PAPER payload still carries no key or explanation (review is a
   assert.ok(!/"answer"|"explanation"|"solution"|"hints"/.test(pub));
 });
 ok("review route: gated on canReview + own attempt; cause route only touches own notebook rows of a finished paper", () => {
-  const r = fs.readFileSync(path.join(ROOT, "src/app/api/student/exam/route.js"), "utf8");
+  const r = (fs.readFileSync(path.join(ROOT, "src/app/api/student/exam/route.js"), "utf8") + "\n" + fs.readFileSync(path.join(ROOT, "src/lib/examFinalize.js"), "utf8"));
   const rv = r.slice(r.indexOf("async function review("), r.indexOf("export async function GET"));
   assert.ok(/\.eq\("student_id", me\.profile\.id\)/.test(rv) && /canReview\(\{ attempt: a, studentId: me\.profile\.id \}\)/.test(rv) && /409/.test(rv));
   assert.ok(rv.indexOf("canReview(") < rv.indexOf("reviewItems("), "the key is read only after the check");
@@ -334,7 +334,7 @@ ok("post-submit writes live in examPostSubmit (best effort, ignoreDuplicates) an
   assert.ok(/onConflict: "student_id,dedupe_key", ignoreDuplicates: true/.test(m) && /mode: "mock"/.test(m) && /weight: 1/.test(m) && /server_graded: true/.test(m));
   assert.ok(/if \(!LEARNING_DASHBOARD\)/.test(m));
   assert.equal((m.match(/catch \{/g) || []).length, 2);
-  const r = fs.readFileSync(path.join(ROOT, "src/app/api/student/exam/route.js"), "utf8");
+  const r = (fs.readFileSync(path.join(ROOT, "src/app/api/student/exam/route.js"), "utf8") + "\n" + fs.readFileSync(path.join(ROOT, "src/lib/examFinalize.js"), "utf8"));
   assert.ok(/settlePaper\(admin/.test(r) && /writeNotebook\(admin/.test(r) && /recordMockTrials\(admin/.test(r));
   assert.ok(r.indexOf('from("exam_answers").upsert(rows') < r.indexOf("writeNotebook(admin"), "answers are saved before the extras run");
 });
@@ -439,13 +439,22 @@ function loadSource(file, mods, tail) {
   src = src.replace(/^export (const|async function|function)/gm, "$1");
   return new AsyncFunction("__m", src + "\n" + tail)(mods);
 }
+// The shared finalize module (issue #179), loaded with the same stubs. settle() counts calls so a double settle would show.
+const settleCalls = [];
+async function finalizeMod(settle) {
+  return loadSource("src/lib/examFinalize.js", {
+    "node:crypto": await import("node:crypto"), "@/lib/activity": await import("../src/lib/activity.js"), "@/lib/examServer": S, "@/lib/examEngine": E,
+    "@/lib/examSettle": { settlePaper: settle || (async (_a, att) => { settleCalls.push(att.id); return { credited: false }; }) }, // settle step (reward, weekly report, milestone) is covered by its own checks below
+    "@/lib/examPostSubmit": await import("../src/lib/examPostSubmit.js"),
+  }, "return { loadDraft, finalize, autoSubmitExpired, finalizeExpiredAttempts, cronAuthorized };");
+}
 function fakeDb(seed) {
   const t = { exam_attempts: [], exam_answers: [], wrong_answers: [], learning_trials: [], child_setting_versions: [], child_setting_audit: [], profiles: [], ...seed };
-  const match = (row, fs_) => fs_.every(([k, op, v]) => (op === "eq" ? row[k] === v : op === "in" ? v.includes(row[k]) : op === "is" ? row[k] === v : true));
+  const match = (row, fs_) => fs_.every(([k, op, v]) => (op === "eq" ? row[k] === v : op === "in" ? v.includes(row[k]) : op === "is" ? row[k] === v : op === "neq" ? row[k] !== v : op === "lte" ? Date.parse(row[k]) <= Date.parse(v) : true));
   class Q {
     constructor(table) { this.table = table; this.f = []; this.op = "select"; this.cols = null; }
     select(c) { if (this.op === "select") this.cols = c; this.ret = true; return this; }
-    eq(k, v) { this.f.push([k, "eq", v]); return this; } in(k, v) { this.f.push([k, "in", v]); return this; } is(k, v) { this.f.push([k, "is", v]); return this; }
+    eq(k, v) { this.f.push([k, "eq", v]); return this; } in(k, v) { this.f.push([k, "in", v]); return this; } is(k, v) { this.f.push([k, "is", v]); return this; } neq(k, v) { this.f.push([k, "neq", v]); return this; } lte(k, v) { this.f.push([k, "lte", v]); return this; }
     order() { return this; } limit() { return this; }
     update(p) { this.op = "update"; this.p = p; return this; } insert(p) { this.op = "insert"; this.p = p; return this; }
     upsert(p, o) { this.op = "upsert"; this.p = p; this.o = o || {}; return this; } delete() { this.op = "delete"; return this; }
@@ -475,10 +484,7 @@ const route = async (db, flagOn = true) => loadSource("src/app/api/student/exam/
     jerr: (m, s) => ({ error: m, status: s }), jok: (o) => ({ ok: true, ...(o || {}) }), readJson: async (r) => r.body },
   "@/lib/supabase/config": { MOCK_EXAMS_ENABLED: flagOn },
   "@/lib/rateLimit": { rateLimit: () => true, clientIp: () => "1" },
-  "@/lib/activity": await import("../src/lib/activity.js"),
-  "@/lib/examServer": S, "@/lib/examEngine": E,
-  "@/lib/rewards": await import("../src/lib/rewards.js"), "@/lib/examSettle": { settlePaper: async () => ({ credited: false }) }, // settle step (reward, weekly report, milestone) is covered by its own checks below
-  "@/lib/examPostSubmit": await import("../src/lib/examPostSubmit.js"),
+  "@/lib/examServer": S, "@/lib/examEngine": E, "@/lib/examFinalize": await finalizeMod(),
 }, "return { GET, POST };");
 const req = (url, body) => ({ url, headers: { get: () => "0" }, body });
 const paperId = manifestPaperId();
@@ -531,7 +537,7 @@ ok("items stored as multiple choice with no options are excluded from the score,
   }
   const sum = E.summarize([{ section: "a", correct: true }, { section: "a", correct: null, excluded: true }, { section: "a", correct: false }]);
   assert.deepEqual([sum.score, sum.total, sum.ungraded], [1, 2, 0]);
-  const fs_ = fs.readFileSync(path.join(ROOT, "src/app/api/student/exam/route.js"), "utf8");
+  const fs_ = (fs.readFileSync(path.join(ROOT, "src/app/api/student/exam/route.js"), "utf8") + "\n" + fs.readFileSync(path.join(ROOT, "src/lib/examFinalize.js"), "utf8"));
   assert.ok(/g\.rows\.filter\(\(r\) => !r\.excluded\)/.test(fs_), "no exam_answers row (so no parent marking entry) for them");
 });
 
@@ -702,7 +708,8 @@ await aok("hand-in with open-ended items settles at once with a provisional mark
     "@/lib/supabase/config": { MOCK_EXAMS_ENABLED: true }, "@/lib/rateLimit": { rateLimit: () => true, clientIp: () => "1" },
     "@/lib/activity": await import("../src/lib/activity.js"), "@/lib/examServer": S, "@/lib/examEngine": E, "@/lib/rewards": await import("../src/lib/rewards.js"),
     "@/lib/examSettle": { settlePaper: async (_a, att) => { settleLog.push({ score: att.score, total: att.total }); return { eligible: true }; } },
-    "@/lib/examPostSubmit": await import("../src/lib/examPostSubmit.js"), ...extra,
+    "@/lib/examPostSubmit": await import("../src/lib/examPostSubmit.js"),
+    "@/lib/examFinalize": await finalizeMod(async (_a, att) => { settleLog.push({ score: att.score, total: att.total }); return { eligible: true }; }), ...extra,
   }, "return { GET, POST };");
   const PID = "99999999-9999-9999-9999-999999999999";
   const db = fakeDb({ parent_child: [{ parent_id: PID, child_id: SID }] });
@@ -746,7 +753,7 @@ ok("provisionalMark: blank / short = 0 and too short; model answer or keywords =
   assert.deepEqual([m("a b c d e", ["He felt proud"]).correct, m("A B C", ["a b c"]).correct], [false, true], "deterministic");
 });
 ok("settle on hand-in is wired: the route settles every paper and the migration needs no change", () => {
-  const r = fs.readFileSync(path.join(ROOT, "src/app/api/student/exam/route.js"), "utf8");
+  const r = (fs.readFileSync(path.join(ROOT, "src/app/api/student/exam/route.js"), "utf8") + "\n" + fs.readFileSync(path.join(ROOT, "src/lib/examFinalize.js"), "utf8"));
   assert.ok(!/awaiting_parent|g\.ungraded > 0/.test(r) && /settlePaper\(admin/.test(r) && !/settled_at: g\.ungraded/.test(r));
   const m = fs.readFileSync(path.join(ROOT, "supabase/migrations/20261202000000_parent_marks_into_score.sql"), "utf8");
   assert.ok(!/drop\s+(table|column)|delete\s+from|truncate/i.test(m.replace(/--.*$/gm, "")), "no destructive statement");
@@ -772,6 +779,107 @@ ok("combineMarks adds a parent-marked 2-mark item as 2", () => {
 ok("server grading uses marks printed in the stem", () => {
   assert.equal(typeof S.marksByQuestion, "function");
   assert.deepEqual(S.marksByQuestion("no-such-paper", ["a", "b"]), [1, 1]);
+});
+
+// ── issue #179: expired attempts are finalized without the student ──
+const PARENT = "77777777-7777-7777-7777-777777777777";
+const parentRoute = async (db) => loadSource("src/app/api/parent/exam/route.js", {
+  "@/lib/supabase/server": { adminClient: () => db, currentUser: async () => ({ profile: { id: PARENT, role: "parent" } }), serverAuthEnabled: () => true,
+    jerr: (m, s) => ({ error: m, status: s }), jok: (o) => ({ ok: true, ...(o || {}) }), readJson: async (r) => r.body },
+  "@/lib/supabase/config": { MOCK_EXAMS_ENABLED: true, CHINESE_MOCK_ENABLED: true },
+  "@/lib/examServer": S, "@/lib/examEngine": E, "@/lib/examSettle": { settlePaper: async () => ({}) }, "@/lib/examFinalize": await finalizeMod(),
+}, "return { GET, POST };");
+const withLink = (db) => { db.tables().parent_child = [{ parent_id: PARENT, child_id: SID }]; return db; };
+const draftRow = (q, val) => ({ attempt_id: UUID1, question_id: q, answer: { val, seq: null, reason: null }, flagged: false, correct: null });
+const countAttempt = (db) => db.tables().exam_attempts.filter((x) => x.id === UUID1);
+const NOW = Date.now();
+
+await aok("cron auth: no header, wrong Bearer and unset secret are refused; the right Bearer is accepted (route source uses the same check)", async () => {
+  const F = await finalizeMod();
+  assert.equal(F.cronAuthorized(null, "s3cret"), false);
+  assert.equal(F.cronAuthorized("Bearer nope", "s3cret"), false);
+  assert.equal(F.cronAuthorized("Bearer s3cret", undefined), false, "fail closed without CRON_SECRET");
+  assert.equal(F.cronAuthorized("Bearer undefined", undefined), false);
+  assert.equal(F.cronAuthorized("Bearer s3cret", "s3cret"), true);
+  const src = fs.readFileSync(path.join(ROOT, "src/app/api/cron/exam-finalize/route.js"), "utf8");
+  assert.ok(/cronAuthorized\(request\.headers\.get\("authorization"\), process\.env\.CRON_SECRET\)\) return jerr\("unauthorized", 401\)/.test(src));
+  const vj = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8"));
+  assert.ok(vj.crons.some((c) => c.path === "/api/cron/weekly-report" && c.schedule === "0 12 * * *") && vj.crons.some((c) => c.path === "/api/cron/event-alerts" && c.schedule === "35 22 * * *") && vj.crons.some((c) => c.path === "/api/cron/exam-finalize"));
+});
+
+await aok("cron path: an expired attempt (past deadline + grace) is finalized from its draft; a live one and one inside the grace window are untouched", async () => {
+  const db = fakeDb(); const live = "88888888-8888-8888-8888-888888888888", grace = "99999999-9999-9999-9999-999999999999";
+  db.tables().exam_attempts.push(expiredAttempt(), liveAttempt({ id: live }), liveAttempt({ id: grace, deadline_at: new Date(NOW - 5000).toISOString() }));
+  const q = S.gradeSubmission(paperId, {}).rows[0].id; db.tables().exam_answers.push(draftRow(q, 0));
+  const F = await finalizeMod();
+  const sum = await F.finalizeExpiredAttempts(db, { nowMs: NOW });
+  assert.deepEqual(sum, { checked: 1, finalized: 1, failed: 0 });
+  const a = countAttempt(db)[0];
+  assert.equal(a.status, "auto_submitted"); assert.equal(a.submitted_at, a.deadline_at);
+  const g = S.gradeSubmission(paperId, { [q]: { val: 0, seq: null, reason: null, flagged: false } });
+  assert.equal(a.score, g.score, "objective score comes from the saved draft"); assert.equal(a.answered, g.answered);
+  assert.equal(db.tables().exam_attempts.find((x) => x.id === live).status, "in_progress");
+  assert.equal(db.tables().exam_attempts.find((x) => x.id === grace).status, "in_progress");
+  assert.deepEqual(JSON.stringify(sum).includes(SID), false, "counts only");
+});
+
+await aok("parent GET finalizes the child's expired attempt first and lists it (auto_submitted) instead of an empty list", async () => {
+  const db = withLink(fakeDb()); db.tables().exam_attempts.push(expiredAttempt());
+  const r = await (await parentRoute(db)).GET(req("http://x/api/parent/exam?child=" + SID));
+  assert.ok(r.ok, JSON.stringify(r).slice(0, 200));
+  assert.equal(r.attempts.length, 1); assert.equal(r.attempts[0].status, "auto_submitted");
+  const other = withLink(fakeDb()); other.tables().exam_attempts.push(expiredAttempt({}), { ...expiredAttempt(), id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", student_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" });
+  await (await parentRoute(other)).GET(req("http://x/api/parent/exam?child=" + SID));
+  assert.equal(other.tables().exam_attempts.find((x) => x.student_id !== SID).status, "in_progress", "only that child's attempts");
+});
+
+await aok("a Chinese paper finalized without the student keeps its open-ended items unmarked for the parent", async () => {
+  const zh = (await import("node:child_process")).spawnSync(process.execPath, [path.join(ROOT, "tools/chinese_mock_selftest.mjs"), "--probe"], { env: { ...process.env, NEXT_PUBLIC_CHINESE_MOCK_ENABLED: "true" }, encoding: "utf8" });
+  const line = (zh.stdout || "").split("\n").find((l) => l.startsWith("PROBE_JSON "));
+  assert.ok(line, "probe output");
+  const P = JSON.parse(line.slice(11)); const id = P.zh[0].id; const pr = P.probes[id];
+  assert.ok(pr.pending > 0 && pr.provisionalScore === 0, "probe: Chinese open items have no provisional mark");
+  // Same in this process: the engine marks nothing automatically for a Chinese open item (provisionalMark only reads Latin words).
+  const src = fs.readFileSync(path.join(ROOT, "src/lib/examServer.js"), "utf8");
+  assert.ok(/!d\.zh/.test(src), "provisional marking skips Chinese");
+});
+
+await aok("cron + parent read + student GET + a second cron on the same expired attempt finalize it once (one settle, one set of answer rows)", async () => {
+  const db = withLink(fakeDb()); db.tables().exam_attempts.push(expiredAttempt());
+  const q = S.gradeSubmission(paperId, {}).rows[0].id; db.tables().exam_answers.push(draftRow(q, 0));
+  settleCalls.length = 0;
+  const F = await finalizeMod(), P = await parentRoute(db), St = await route(db);
+  const [c1, pr, sg] = await Promise.all([F.finalizeExpiredAttempts(db, { nowMs: NOW }), P.GET(req("http://x/api/parent/exam?child=" + SID)), St.GET(req("http://x/api/student/exam"))]);
+  assert.ok(pr.ok && sg.ok);
+  const c2 = await F.finalizeExpiredAttempts(db, { nowMs: NOW });
+  assert.deepEqual([c2.checked, c2.finalized], [0, 0], "second run changes nothing");
+  assert.equal(settleCalls.length, 1, "settled (reward / report) exactly once");
+  assert.equal(countAttempt(db).length, 1);
+  const rowsOf = db.tables().exam_answers.filter((x) => x.attempt_id === UUID1);
+  assert.equal(new Set(rowsOf.map((x) => x.question_id)).size, rowsOf.length, "no duplicate answer rows");
+  assert.equal(db.tables().wrong_answers.length, new Set(db.tables().wrong_answers.map((x) => x.question_id)).size, "no duplicate notebook rows");
+});
+
+await aok("a draft read failure leaves the attempt in_progress (never abandoned) and counts it as failed", async () => {
+  const db = fakeDb(); db.tables().exam_attempts.push(expiredAttempt());
+  const broken = { ...db, from: (t) => (t === "exam_answers" ? { select: () => ({ eq: async () => ({ data: null, error: { message: "boom" } }) }) } : db.from(t)) };
+  const sum = await (await finalizeMod()).finalizeExpiredAttempts(broken, { nowMs: NOW });
+  assert.deepEqual(sum, { checked: 1, finalized: 0, failed: 1 });
+  assert.equal(db.tables().exam_attempts[0].status, "in_progress");
+});
+
+ok("subject filter: 57 English / 4 Chinese split is by the paper's subject; labels and wording fixes (issue #179)", () => {
+  const list = S.listPapers();
+  assert.ok(list.every((p) => p.subject === "English" || p.subject === "Chinese"));
+  const ui = fs.readFileSync(path.join(ROOT, "src/components/PaperExam.js"), "utf8");
+  assert.ok(/CHINESE_MOCK_ENABLED && d\.papers\.some\(\(p\) => p\.subject === 'Chinese'\)/.test(ui) && /\['All', 'English', 'Chinese'\]/.test(ui));
+  assert.ok(!/no model answer/.test(ui) && /be marked by your parent/.test(ui));
+  const pe = fs.readFileSync(path.join(ROOT, "src/components/ParentExams.js"), "utf8");
+  assert.ok(/waiting for your mark/.test(pe));
+  assert.ok(!/in the list/.test(E.FLAG_NOTES.duplicate_suspect));
+  const zm = JSON.parse(fs.readFileSync(path.join(ROOT, "src/data/papers/zh_marks.json"), "utf8")).papers;
+  assert.equal(zm.p3_zh_wa1_tao_nan_maintest_2025.sections.find((x) => x.topic === "JuZi").label, "改写/扩写句子");
+  assert.equal(zm.p3_zh_wa1_tao_nan_2025.sections.find((x) => x.topic === "JuZi").label, "改写句子");
 });
 
 console.log(`\n${n} checks run${process.exitCode ? ", SOME FAILED" : ", all passed"}`);

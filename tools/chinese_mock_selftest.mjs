@@ -144,6 +144,12 @@ let P = null;
 ok("flag ON child process runs", () => { assert.ok(line, (run.stderr || "").slice(0, 400)); P = JSON.parse(line.slice(11)); assert.equal(P.flag, true); });
 
 if (P) {
+  ok("Supplementary Worksheet 5 catalogue label (issue #179)", () => {
+    const z = P.zh.find((x) => x.id === "p3_zh_wa1_tao_nan_supplementary5_2025");
+    assert.ok(z, "listed");
+    assert.equal(z.label, "Tao Nan School Supplementary Worksheet 5 Chinese");
+    assert.ok(!/WA1/.test(z.label));
+  });
   ok("flag ON: Chinese papers listed, with marks, Chinese label and the inferred-marks note; English count unchanged", () => {
     const offEnglish = S.listPapers().length;
     assert.equal(P.english, offEnglish);

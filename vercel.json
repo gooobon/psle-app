@@ -2,6 +2,7 @@
   "regions": ["sin1"],
   "crons": [
     { "path": "/api/cron/weekly-report", "schedule": "0 12 * * *" },
-    { "path": "/api/cron/event-alerts", "schedule": "35 22 * * *" }
+    { "path": "/api/cron/event-alerts", "schedule": "35 22 * * *" },
+    { "path": "/api/cron/exam-finalize", "schedule": "*/15 * * * *" }
   ]
 }

@@ -52,7 +52,7 @@ export default function ParentExams({ child }) {
           {(a.sections || []).length ? <div style={{ fontSize: 12, marginTop: 6 }}>{a.sections.map((s) => `${s.section} ${s.score}/${s.total}`).join(' · ')}</div> : null}
           {a.open.length ? (
             <div style={{ marginTop: 8 }}>
-              <div style={{ fontSize: 12, fontWeight: 800 }}>Open-ended answers: marked automatically, you can change a mark ({a.open.filter((o) => o.mark == null).length} with no mark)</div>
+              <div style={{ fontSize: 12, fontWeight: 800 }}>{a.open.some((o) => o.mark == null) ? `Open-ended answers: please mark each one (${a.open.filter((o) => o.mark == null).length} waiting for your mark)` : 'Open-ended answers: marked automatically, you can change a mark'}</div>
               {a.open.map((o) => (
                 <div key={o.questionId} style={{ borderTop: '1px solid #FBF6EA', paddingTop: 6, marginTop: 6, fontSize: 13 }}>
                   <div>{o.question}</div>
