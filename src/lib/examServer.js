@@ -290,6 +290,7 @@ export function reviewItems(paperId, rows, status) {
       // An auto-graded item whose paper data has no readable key (e.g. a "multiple choice" item stored without options). Shown as such, never with a guessed key.
       keyMissing: !ambiguous && (d.noKey.has(q.id) || (r.correct != null && !x.correctText)),
       parentMark: r.parent_correct === true ? true : r.parent_correct === false ? false : null,
+      parentMarked: r.parent_correct != null && !!r.parent_marked_at,
       parentMarks: r.parent_correct === false && Number.isInteger(r.parent_marks) ? r.parent_marks : null, weight: weights[qi],
       timeSuggested: !answered && status === "auto_submitted",
     };

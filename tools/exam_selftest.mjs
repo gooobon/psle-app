@@ -839,9 +839,11 @@ await aok("a Chinese paper finalized without the student keeps its open-ended it
   assert.ok(line, "probe output");
   const P = JSON.parse(line.slice(11)); const id = P.zh[0].id; const pr = P.probes[id];
   assert.ok(pr.pending > 0 && pr.provisionalScore === 0, "probe: Chinese open items have no provisional mark");
-  // Same in this process: the engine marks nothing automatically for a Chinese open item (provisionalMark only reads Latin words).
-  const src = fs.readFileSync(path.join(ROOT, "src/lib/examServer.js"), "utf8");
-  assert.ok(/!d\.zh/.test(src), "provisional marking skips Chinese");
+  const rv = pr.review;
+  assert.ok(rv.hasOpen && rv.noneMarked, "Chinese open items start unmarked and not parent-marked");
+  assert.equal(rv.auto.parentMark, true); assert.equal(rv.auto.parentMarked, false, "automatic mark is not a parent mark");
+  assert.equal(rv.parent.parentMarked, true); assert.equal(rv.parent.parentMarks, 1);
+  assert.ok(/it\.parentMarked/.test(fs.readFileSync(path.join(ROOT, "src/components/PaperExam.js"), "utf8")), "student UI distinguishes parent marks");
 });
 
 await aok("cron + parent read + student GET + a second cron on the same expired attempt finalize it once (one settle, one set of answer rows)", async () => {
@@ -872,6 +874,8 @@ ok("subject filter: 57 English / 4 Chinese split is by the paper's subject; labe
   const list = S.listPapers();
   assert.ok(list.every((p) => p.subject === "English" || p.subject === "Chinese"));
   const ui = fs.readFileSync(path.join(ROOT, "src/components/PaperExam.js"), "utf8");
+  const counts = list.reduce((m, p) => ((m[p.subject] = (m[p.subject] || 0) + 1), m), {});
+  assert.equal(counts.English + (counts.Chinese || 0), list.length, "chip counts add up to All");
   assert.ok(/CHINESE_MOCK_ENABLED && d\.papers\.some\(\(p\) => p\.subject === 'Chinese'\)/.test(ui) && /\['All', 'English', 'Chinese'\]/.test(ui));
   assert.ok(!/no model answer/.test(ui) && /be marked by your parent/.test(ui));
   const pe = fs.readFileSync(path.join(ROOT, "src/components/ParentExams.js"), "utf8");
