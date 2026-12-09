@@ -341,6 +341,7 @@ function ChineseApp({user, getProgress, setProgress, onBack, onLogout, onSubject
         singleSection={!!startFromSection}
         completedTypes={Object.keys(sectionResults)}
         onSectionDone={recordSection}
+        attemptMeta={{ userId: user && user.serverId, grade, subject, mode: isMockDue?'mock':'exam', setId: WA1_ZH_PRACTICE[wa1Idx].setId, sessionNum: prog.nextSession }}
         onFinish={exitSession}
         onBack={exitSession}
       />
@@ -798,6 +799,7 @@ function StudentApp({user, onLogout, getProgress, setProgress, initialSubject, o
         singleSection={!!startFromSection}
         completedTypes={Object.keys(sectionResults)}
         onSectionDone={recordSection}
+        attemptMeta={{ userId: user && user.serverId, grade, subject, mode: isMockDue?'mock':'exam', setId: isMockDue?mockSchoolLabel({ paperPlan: null, dailyPlan: wa1Plan }):null, sessionNum: prog.nextSession }}
         onFinish={exitSession}
         onBack={exitSession}
       />
