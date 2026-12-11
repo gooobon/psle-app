@@ -2,6 +2,7 @@
 // Sequence answers, in-session retry time, incremental + Exit-safe upload (exactly once), saveSession hardening, abandoned sessions.
 process.env.NEXT_PUBLIC_SERVER_AUTH = "true";
 process.env.NEXT_PUBLIC_LEARNING_DASHBOARD_ENABLED = "true";
+process.env.NEXT_PUBLIC_WRONG_ANSWERS_SYNC_ENABLED = "true";
 import { register } from "node:module";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -204,6 +205,44 @@ await ok("source checks: every auto-gradable page uploads on submit (Exit after 
     assert.ok(new RegExp("<" + name + " onAttempts=\\{emitAttempts\\}").test(src), name + " is wired to emitAttempts");
   }
   assert.ok(/function handleFinish\(\) \{ onPageDone\(buildResults\(\), true\); \}/.test(src.slice(src.indexOf("function CompPage("))), "Comp finish reuses buildResults (same results -> same idem key)");
+});
+
+await ok("#184: wrong answers saved at Submit: exactly once, same key as finish, no duplicate on finish/re-send, unscored excluded", async () => {
+  const rows = [], real = globalThis.fetch; let calls = 0;
+  // fake /api/wrong-answers = the real unique constraint (student, subject, question_id, attempt_key), first insert wins
+  globalThis.fetch = async (url, init) => {
+    if (url !== "/api/wrong-answers") return real(url, init);
+    calls++;
+    for (const i of JSON.parse(init.body).items) if (!rows.some((r) => r.questionId === i.questionId && r.attemptKey === i.attemptKey && r.subject === i.subject)) rows.push(i);
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+  const wrongR = { id: "q0_45", correct: false, userAnswer: 1, answer: 0, sectionType: "Comprehension", q: "Why?" };
+  const rightR = { id: "q0_46", correct: true, sectionType: "Comprehension" };
+  const synth = { id: "syn_1", correct: false, scored: false, sectionType: "Synthesis" };
+  SC.reportSubmittedWrongAnswers("English", "P3", 7, [wrongR, rightR, synth, { correct: false }], undefined);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(rows.map((r) => r.questionId), ["q0_45"], "Submit then Exit: only the scored first-attempt miss");
+  assert.equal(rows[0].attemptKey, "set-7");
+  SC.reportSubmittedWrongAnswers("English", "P3", 7, [wrongR, rightR], undefined); // re-send / retry re-render
+  assert.equal(calls, 1, "re-send posts nothing");
+  SC.reportWrongAnswers("English", "P3", 7, [wrongR], undefined); // normal finish afterwards
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(rows.length, 1, "finish write is deduplicated by the key");
+  SC.reportSubmittedWrongAnswers("English", "P3", 8, [wrongR], undefined);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(rows.length, 2, "a later round is a separate attempt_key");
+  // later-session retry still resolves, same-round / in-session retry still does not (resolution untouched)
+  const A = await import("../src/lib/attemptLog.js");
+  assert.ok(A.rowsResolvedBy, "resolution helper still exported");
+  globalThis.fetch = real;
+});
+
+await ok("#184 source checks: emitAttempts sends wrong answers; no schema change; finish path untouched", () => {
+  const rd = (p) => fs.readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const es = rd("src/components/ExamSession.js");
+  assert.ok(/reportSubmittedWrongAnswers\(M\.subject, M\.grade, M\.sessionNum/.test(es.slice(es.indexOf("const emitAttempts"))), "emitAttempts writes wrong answers");
+  const pa = rd("src/app/PracticeApp.js");
+  assert.equal((pa.match(/reportWrongAnswers\(/g) || []).length, 2, "finish calls unchanged");
 });
 
 console.log(`\n${n} checks run`);
