@@ -23,7 +23,7 @@ import { addUnknown as zhAddUnknown, getSessionUnknown as zhGetSessionUnknown, c
 import { detectPageGuesses } from "@/lib/antiGuess";
 import { createActiveTimer, bindVisibility, combineGuess, attemptFields } from "@/lib/answerTiming";
 const AF = (first, retry, retried, options) => attemptFields(first, retry, retried, options); // #128/#177: answerText + attemptNo, no longer behind the answer-timing flag
-import { reportPracticeSession, queueAttempts, flushAttempts, trialToAttemptItems, attemptSendable } from "@/lib/serverClient";
+import { reportPracticeSession, queueAttempts, flushAttempts, trialToAttemptItems, attemptSendable, reportSubmittedWrongAnswers } from "@/lib/serverClient";
 
 // Function words never worth pushing into the review gate (too common to be a
 // "word the student didn't know"). Tapping them still shows the popup; they are
@@ -2755,6 +2755,8 @@ export function ExamSessionScreen({ plan, isMockExam, mockInfo, startFrom, singl
       items.push(...trialToAttemptItems(x, M.grade, M.subject));
     }
     if (items.length) queueAttempts(M.userId, items).catch(() => {});
+    // #184: wrong answers are saved at Submit too (same rows/key as the finish write), so Exit before the set ends keeps them. Re-tag like handlePageDone.
+    reportSubmittedWrongAnswers(M.subject, M.grade, M.sessionNum, results.map(r => (r && r.sectionType !== sectionType ? { ...r, sectionType, topic: sectionType } : r)), M.setId);
   };
   const flushNow = (keepalive) => { const M = attemptMeta; if (M && M.userId && !reviewMode) flushAttempts(M.userId, keepalive).catch(() => {}); };
   const endLog = () => {

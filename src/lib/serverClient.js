@@ -156,6 +156,22 @@ export function reportWrongAnswers(subject, grade, sessionNum, missed, sourceId)
     if (items.length) serverPost("/api/wrong-answers", { items });
   } catch {}
 }
+// Submit-time path (#184): the same rows the finish write sends, same key ("set-" + sessionNum), so an Exit after Submit still fills the
+// parent's Mistakes tab and the later finish write is a no-op (unique student+subject+question+attempt_key, first insert wins, never touches resolved_at).
+// Sends only scored, first-attempt-wrong items. Same flags as reportWrongAnswers. In-memory set stops re-sends (retry, pagehide, re-render).
+const _waSent = new Set();
+export function reportSubmittedWrongAnswers(subject, grade, sessionNum, results, sourceId) {
+  if (!_SA || !_WA || sessionNum == null) return;
+  try {
+    const missed = (results || []).filter(r => r && r.id != null && r.scored !== false && !r.correct && !_waSent.has(subject + "|" + sessionNum + "|" + r.id));
+    if (!missed.length) return;
+    const keys = missed.map(r => subject + "|" + sessionNum + "|" + r.id);
+    keys.forEach(k => _waSent.add(k));
+    const at = new Date().toISOString();
+    const items = missed.map(m => waItem(m, subject, grade, "set-" + sessionNum, at, sourceId || undefined));
+    Promise.resolve(serverPost("/api/wrong-answers", { items })).then(r => { if (!r || !r.ok) keys.forEach(k => _waSent.delete(k)); }).catch(() => keys.forEach(k => _waSent.delete(k)));
+  } catch {}
+}
 // One-time upload of this student's existing local wrong answers (from history[].mistakes). Copy, never move/clear.
 export async function syncLocalWrongAnswersOnce(username) {
   if (!_SA || !_WA || !username) return { skipped: true };
